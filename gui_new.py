@@ -257,6 +257,32 @@ class ThemedEntry(tk.Entry):
         )
 
 
+class ThemedCheckbutton(tk.Checkbutton):
+    """Theme-aware checkbutton for indicating file selection status."""
+    def __init__(self, master, **kwargs):
+        super().__init__(
+            master,
+            bg=t('surface'),
+            fg=t('text_main'),
+            activebackground=t('surface'),
+            activeforeground=t('primary'),
+            selectcolor=t('primary'),
+            font=FONT_BODY,
+            relief='flat',
+            bd=0,
+            **kwargs
+        )
+
+    def apply_theme(self):
+        self.config(
+            bg=t('surface'),
+            fg=t('text_main'),
+            activebackground=t('surface'),
+            activeforeground=t('primary'),
+            selectcolor=t('primary'),
+        )
+
+
 class ThemedCombobox(ttk.Combobox):
     def __init__(self, master, **kwargs):
         style = ttk.Style()
@@ -510,13 +536,25 @@ class GeneratorScreen(ThemedFrame):
         ThemedLabel(card, text='ЛІК:', style='main', font=FONT_BODY).grid(row=1, column=0, sticky='w', padx=16, pady=2)
         self.req_lik_var = tk.StringVar()
         self.req_lik_entry = ThemedEntry(card, readonly=True, textvariable=self.req_lik_var)
-        self.req_lik_entry.grid(row=1, column=1, sticky='ew', padx=(4, 16), pady=2)
+        self.req_lik_entry.grid(row=1, column=1, sticky='ew', padx=(4, 8), pady=2)
+        self.req_lik_btn = ThemedButton(card, text='📁 Вибрати', style='secondary',
+                                         command=lambda: self.app.select_requisites_file('lik'))
+        self.req_lik_btn.grid(row=1, column=2, sticky='w', padx=(0, 8), pady=2)
+        self.req_lik_check_var = tk.BooleanVar(value=False)
+        self.req_lik_check = ThemedCheckbutton(card, variable=self.req_lik_check_var, state='disabled')
+        self.req_lik_check.grid(row=1, column=3, sticky='w', padx=(0, 16), pady=2)
 
         # Row 2: ДД requisites
         ThemedLabel(card, text='ДД:', style='main', font=FONT_BODY).grid(row=2, column=0, sticky='w', padx=16, pady=2)
         self.req_dd_var = tk.StringVar()
         self.req_dd_entry = ThemedEntry(card, readonly=True, textvariable=self.req_dd_var)
-        self.req_dd_entry.grid(row=2, column=1, sticky='ew', padx=(4, 16), pady=2)
+        self.req_dd_entry.grid(row=2, column=1, sticky='ew', padx=(4, 8), pady=2)
+        self.req_dd_btn = ThemedButton(card, text='📁 Вибрати', style='secondary',
+                                        command=lambda: self.app.select_requisites_file('dd'))
+        self.req_dd_btn.grid(row=2, column=2, sticky='w', padx=(0, 8), pady=2)
+        self.req_dd_check_var = tk.BooleanVar(value=False)
+        self.req_dd_check = ThemedCheckbutton(card, variable=self.req_dd_check_var, state='disabled')
+        self.req_dd_check.grid(row=2, column=3, sticky='w', padx=(0, 16), pady=2)
 
         # Pharmacy dropdown (spans rows 1-2)
         self.pharmacy_var = tk.StringVar()
@@ -1513,6 +1551,7 @@ class ReportApp:
             try:
                 self.df_req_lik = load_requisites_file(lik_file)
                 self.requisites_lik_var.set(lik_file.name)
+                self.generator_screen.req_lik_check_var.set(True)
             except Exception:
                 pass
 
@@ -1521,6 +1560,7 @@ class ReportApp:
             try:
                 self.df_req_dd = load_requisites_file(dd_file)
                 self.requisites_dd_var.set(dd_file.name)
+                self.generator_screen.req_dd_check_var.set(True)
             except Exception:
                 pass
 
@@ -1533,6 +1573,8 @@ class ReportApp:
                     self.df_req_dd = df_req
                     self.requisites_lik_var.set(found.name + ' (спільний)')
                     self.requisites_dd_var.set(found.name + ' (спільний)')
+                    self.generator_screen.req_lik_check_var.set(True)
+                    self.generator_screen.req_dd_check_var.set(True)
                 except Exception:
                     pass
 
@@ -1565,9 +1607,11 @@ class ReportApp:
         if category == 'lik':
             self.df_req_lik = df_req
             self.requisites_lik_var.set(Path(filename).name)
+            self.generator_screen.req_lik_check_var.set(True)
         else:
             self.df_req_dd = df_req
             self.requisites_dd_var.set(Path(filename).name)
+            self.generator_screen.req_dd_check_var.set(True)
 
         self._update_pharmacy_combo()
 
