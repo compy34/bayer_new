@@ -465,8 +465,10 @@ class Sidebar(tk.Frame):
             if isinstance(child, tk.Frame):
                 child.config(bg=t('sidebar_bg'))
                 for w in child.winfo_children():
-                    if isinstance(w, (tk.Label, tk.Frame)):
+                    if isinstance(w, tk.Label):
                         w.config(bg=t('sidebar_bg'), fg=t('text_main'))
+                    elif isinstance(w, tk.Frame):
+                        w.config(bg=t('sidebar_bg'))
         self.theme_btn.apply_theme()
 
 
