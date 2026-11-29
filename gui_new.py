@@ -490,93 +490,45 @@ class GeneratorScreen(ThemedFrame):
         title_bar.grid(row=0, column=0, sticky='ew', padx=PAD_X, pady=(PAD_Y, 8))
         ThemedLabel(title_bar, text='Генератор звітів', style='main', font=FONT_TITLE).pack(side='left')
 
-        # Main content area
-        content = ThemedFrame(self, surface=True)
-        content.grid(row=1, column=0, sticky='nsew', padx=PAD_X, pady=(0, PAD_Y))
-        content.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
+        # Main content area - single compact card
+        card = ThemedFrame(self, surface=True)
+        card.grid(row=1, column=0, sticky='ew', padx=PAD_X, pady=(0, PAD_Y))
+        card.columnconfigure(1, weight=1)
+        card.columnconfigure(3, weight=1)
+        card.columnconfigure(5, weight=1)
 
-        # --- Section 1: Requisites Files ---
-        req_section = self._create_section(content, 'Файли реквізитів', 0)
-        self._build_requisites_ui(req_section)
+        # Row 0: Labels
+        ThemedLabel(card, text='Реквізити', style='secondary', font=FONT_SMALL).grid(row=0, column=0, sticky='w', padx=16, pady=(12, 2))
+        ThemedLabel(card, text='Мережа', style='secondary', font=FONT_SMALL).grid(row=0, column=2, sticky='w', padx=(24, 2))
+        ThemedLabel(card, text='Період', style='secondary', font=FONT_SMALL).grid(row=0, column=4, sticky='w', padx=(24, 2))
 
-        # --- Section 2: Pharmacy Selection ---
-        pharm_section = self._create_section(content, 'Мережа / Клієнт', 1)
-        self._build_pharmacy_ui(pharm_section)
-
-        # --- Section 3: Period Selection ---
-        period_section = self._create_section(content, 'Звітний період', 2)
-        self._build_period_ui(period_section)
-
-        # --- Section 4: Actions ---
-        actions_section = self._create_section(content, 'Дії', 3)
-        self._build_actions_ui(actions_section)
-
-        # --- Status Bar ---
-        status_frame = ThemedFrame(self, surface=True)
-        status_frame.grid(row=2, column=0, sticky='ew', padx=PAD_X, pady=(0, PAD_Y))
-        status_frame.columnconfigure(0, weight=1)
-
-        self.status_label = ThemedLabel(
-            status_frame, textvariable=self.app.status_var, style='muted',
-            font=FONT_MONO, anchor='w', padx=12, pady=8
-        )
-        self.status_label.grid(row=0, column=0, sticky='ew')
-
-    def _create_section(self, parent, title, row):
-        frame = ThemedFrame(parent, surface=True)
-        frame.grid(row=row, column=0, sticky='ew', pady=(0, 12), padx=0)
-        frame.columnconfigure(1, weight=1)
-
-        ThemedLabel(frame, text=title, style='secondary', font=FONT_SUBTITLE).grid(
-            row=0, column=0, columnspan=3, sticky='w', padx=16, pady=(12, 8)
-        )
-        return frame
-
-    def _build_requisites_ui(self, parent):
-        # ЛИК requisites
-        ThemedLabel(parent, text='ЛІК:', style='main', font=FONT_BODY).grid(
-            row=1, column=0, sticky='w', padx=16, pady=4
-        )
+        # Row 1: ЛИК requisites
+        ThemedLabel(card, text='ЛІК:', style='main', font=FONT_BODY).grid(row=1, column=0, sticky='w', padx=16, pady=2)
         self.req_lik_var = tk.StringVar()
-        self.req_lik_entry = ThemedEntry(parent, readonly=True, textvariable=self.req_lik_var)
-        self.req_lik_entry.grid(row=1, column=1, sticky='ew', padx=(8, 8), pady=4)
+        self.req_lik_entry = ThemedEntry(card, readonly=True, textvariable=self.req_lik_var)
+        self.req_lik_entry.grid(row=1, column=1, sticky='ew', padx=(4, 16), pady=2)
 
-        ThemedButton(parent, text='Обрати...', style='outline', width=10,
-                    command=lambda: self.app.select_requisites_file('lik')).grid(
-            row=1, column=2, sticky='e', padx=(0, 16), pady=4
-        )
-
-        # ДД requisites
-        ThemedLabel(parent, text='ДД:', style='main', font=FONT_BODY).grid(
-            row=2, column=0, sticky='w', padx=16, pady=(4, 12)
-        )
+        # Row 2: ДД requisites
+        ThemedLabel(card, text='ДД:', style='main', font=FONT_BODY).grid(row=2, column=0, sticky='w', padx=16, pady=2)
         self.req_dd_var = tk.StringVar()
-        self.req_dd_entry = ThemedEntry(parent, readonly=True, textvariable=self.req_dd_var)
-        self.req_dd_entry.grid(row=2, column=1, sticky='ew', padx=(8, 8), pady=(4, 12))
+        self.req_dd_entry = ThemedEntry(card, readonly=True, textvariable=self.req_dd_var)
+        self.req_dd_entry.grid(row=2, column=1, sticky='ew', padx=(4, 16), pady=2)
 
-        ThemedButton(parent, text='Обрати...', style='outline', width=10,
-                    command=lambda: self.app.select_requisites_file('dd')).grid(
-            row=2, column=2, sticky='e', padx=(0, 16), pady=(4, 12)
-        )
-
-    def _build_pharmacy_ui(self, parent):
+        # Pharmacy dropdown (spans rows 1-2)
         self.pharmacy_var = tk.StringVar()
         self.pharmacy_combo = ThemedCombobox(
-            parent, textvariable=self.pharmacy_var, state='readonly', font=FONT_BODY, width=45
+            card, textvariable=self.pharmacy_var, state='readonly', font=FONT_BODY
         )
-        self.pharmacy_combo.grid(row=1, column=0, columnspan=2, sticky='ew', padx=16, pady=(0, 4))
+        self.pharmacy_combo.grid(row=1, column=2, columnspan=2, rowspan=2, sticky='ew', padx=(0, 8), pady=(4, 4))
+        self.pharmacy_combo.bind('<<ComboboxSelected>>', lambda e: self.app._on_pharmacy_change())
 
         # TMA auth preview
         self.tma_auth_var = tk.StringVar(value='ТМА: виберіть мережу')
-        ThemedLabel(parent, textvariable=self.tma_auth_var, style='muted', font=FONT_SMALL).grid(
-            row=2, column=0, columnspan=2, sticky='w', padx=16, pady=(0, 12)
+        ThemedLabel(card, textvariable=self.tma_auth_var, style='muted', font=FONT_SMALL).grid(
+            row=3, column=2, columnspan=2, sticky='w', padx=8, pady=(0, 4)
         )
 
-        self.pharmacy_combo.bind('<<ComboboxSelected>>', lambda e: self.app._on_pharmacy_change())
-
-    def _build_period_ui(self, parent):
-        # Month (primary)
+        # Period: Month + Year
         months = [f'{m:02d} — {n}' for m, n in zip(range(1, 13), [
             'Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
             'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'
@@ -584,28 +536,23 @@ class GeneratorScreen(ThemedFrame):
         current_month = f'{datetime.now().month:02d} — {months[datetime.now().month - 1].split(" — ")[1]}'
 
         self.month_var = tk.StringVar(value=current_month)
-        ThemedLabel(parent, text='Місяць', style='secondary', font=FONT_BODY).grid(
-            row=1, column=0, sticky='w', padx=16, pady=(0, 4)
-        )
+        ThemedLabel(card, text='Місяць', style='secondary', font=FONT_SMALL).grid(row=1, column=4, sticky='w', padx=8, pady=(0, 2))
         self.month_combo = ThemedCombobox(
-            parent, textvariable=self.month_var, values=months, state='readonly', font=FONT_BODY, width=28
+            card, textvariable=self.month_var, values=months, state='readonly', font=FONT_BODY, width=22
         )
-        self.month_combo.grid(row=2, column=0, sticky='w', padx=16, pady=(0, 8))
+        self.month_combo.grid(row=2, column=4, sticky='ew', padx=8, pady=(0, 4))
 
-        # Year (secondary, default current)
         years = [str(y) for y in range(2024, datetime.now().year + 2)]
         self.year_var = tk.StringVar(value=str(datetime.now().year))
-        ThemedLabel(parent, text='Рік', style='secondary', font=FONT_BODY).grid(
-            row=1, column=1, sticky='w', padx=16, pady=(0, 4)
-        )
+        ThemedLabel(card, text='Рік', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=8, pady=(0, 2))
         self.year_combo = ThemedCombobox(
-            parent, textvariable=self.year_var, values=years, state='readonly', font=FONT_BODY, width=10
+            card, textvariable=self.year_var, values=years, state='readonly', font=FONT_BODY, width=8
         )
-        self.year_combo.grid(row=2, column=1, sticky='w', padx=16, pady=(0, 12))
+        self.year_combo.grid(row=2, column=5, sticky='ew', padx=(8, 16), pady=(0, 4))
 
-    def _build_actions_ui(self, parent):
-        btn_frame = tk.Frame(parent, bg=t('surface'))
-        btn_frame.grid(row=1, column=0, columnspan=3, sticky='ew', padx=16, pady=(0, 12))
+        # --- Action Buttons ---
+        btn_frame = tk.Frame(self, bg=t('bg'))
+        btn_frame.grid(row=2, column=0, sticky='ew', padx=PAD_X, pady=(8, 0))
 
         self.load_btn = ThemedButton(btn_frame, text='🔄 Завантажити з БД', style='primary',
                                      command=self.app.load_data)
@@ -617,11 +564,18 @@ class GeneratorScreen(ThemedFrame):
 
         self.open_btn = ThemedButton(btn_frame, text='📂 Відкрити файл', style='secondary',
                                      command=self.app.open_last_report)
-        self.open_btn.pack(side='left', padx=(0, 10))
+        self.open_btn.pack(side='left')
 
-        self.preview_btn = ThemedButton(btn_frame, text='👁 Попередній перегляд', style='outline',
-                                        command=self.app.preview)
-        self.preview_btn.pack(side='left')
+        # --- Status Bar ---
+        status_frame = ThemedFrame(self, surface=True)
+        status_frame.grid(row=3, column=0, sticky='ew', padx=PAD_X, pady=(8, PAD_Y))
+        status_frame.columnconfigure(0, weight=1)
+
+        self.status_label = ThemedLabel(
+            status_frame, textvariable=self.app.status_var, style='muted',
+            font=FONT_MONO, anchor='w', padx=12, pady=8
+        )
+        self.status_label.grid(row=0, column=0, sticky='ew')
 
 
 class SettingsScreen(ThemedFrame):
