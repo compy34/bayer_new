@@ -1,7 +1,5 @@
-from gui import main
+from gui_new import main
 
 
 if __name__ == '__main__':
   main()
-
-  #тепер реквізити працюють, але по вибору мережі потрібно і самі аптеки фідбтрувати
