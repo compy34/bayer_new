@@ -1980,20 +1980,17 @@ def generate_excel_report(
 
     # Helper to extract contract details from requisites
     def _extract_contract_details(df_req, pharmacy_name):
-        """Extract executor_name, contract_no, contract_date from requisites for a pharmacy."""
+        """Extract executor_name, contract_no, contract_date from requisites for a pharmacy.
+
+        ALWAYS uses executor from requisites file (column 'Виконавець' or 'Юридическое лицо'),
+        regardless of selected pharmacy.
+        """
         clean_selected = str(pharmacy_name).strip()
-
-        # Виконавець — використовуємо вибрану аптеку/мережу, якщо вибрано конкретну
-        # ( навіть якщо файл реквізитів не завантажено або порожній )
-        if clean_selected and clean_selected != 'Усі аптеки':
-            executor = clean_selected
-        else:
-            executor = DEFAULT_EXECUTOR_NAME
-
+        executor = DEFAULT_EXECUTOR_NAME
         contract_no = DEFAULT_CONTRACT_NO
         contract_date = DEFAULT_CONTRACT_DATE
 
-        # Якщо є файл реквізитів, спробуємо дістати номер/дату договору
+        # Якщо є файл реквізитів, беремо Виконавець відтуди
         if df_req is not None and not df_req.empty:
             target_col = None
             for col_candidate in ['chain_name', 'Клиент из базы данных', 'Мережа', 'Назва']:
@@ -2013,11 +2010,12 @@ def generate_excel_report(
             if matched_row is None:
                 matched_row = df_req.iloc[0]
 
-            # Якщо "Усі аптеки" — беремо Виконавець з реквізитів
-            if clean_selected == 'Усі аптеки' or not clean_selected:
-                executor = str(
-                    matched_row.get('Виконавець', matched_row.get('Юридическое лицо', DEFAULT_EXECUTOR_NAME))
-                )
+            # Завжди беремо Виконавець з реквізитів (колонка 'Виконавець' або 'Юридическое лицо')
+            executor_val = matched_row.get('Виконавець')
+            if not executor_val or str(executor_val).strip() == '' or str(executor_val).strip().lower() == 'nan':
+                executor_val = matched_row.get('Юридическое лицо')
+            if executor_val and str(executor_val).strip() != '' and str(executor_val).strip().lower() != 'nan':
+                executor = str(executor_val)
 
             contract_no = str(matched_row.get('№ договора', DEFAULT_CONTRACT_NO))
             contract_date = str(matched_row.get('Дата договора', DEFAULT_CONTRACT_DATE))

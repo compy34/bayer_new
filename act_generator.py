@@ -95,18 +95,13 @@ def generate_act_sheet(
                 return False
             return True
 
-        # Виконавець — використовуємо вибрану аптеку/мережу, якщо вибрано конкретну
-        if clean_selected and clean_selected != 'Усі аптеки':
-            executor_name = clean_selected
-        else:
-            # Якщо "Усі аптеки" — беремо з реквізитів (Виконавець або Юридическое лицо)
-            # But reject client-like values
-            executor_val = matched_row.get('Виконавець')
-            if not _is_valid_entity(executor_val):
-                executor_val = matched_row.get('Юридическое лицо')
-            if not _is_valid_entity(executor_val):
-                executor_val = executor_name  # DEFAULT_EXECUTOR_NAME
-            executor_name = str(executor_val)
+        # Виконавець — ЗАВЖДИ беремо з реквізитів (колонка 'Виконавець' або 'Юридическое лицо')
+        executor_val = matched_row.get('Виконавець')
+        if not _is_valid_entity(executor_val):
+            executor_val = matched_row.get('Юридическое лицо')
+        if not _is_valid_entity(executor_val):
+            executor_val = executor_name  # DEFAULT_EXECUTOR_NAME
+        executor_name = str(executor_val)
 
         # Юридическое лицо — для використання в рядку "між ТОВ "БАЙЄР" та ..."
         # ONLY use 'Юридическое лицо' column for legal entity
@@ -460,18 +455,13 @@ def generate_tma_act_sheet(
         if matched_row is None:
             matched_row = df_req.iloc[0]
 
-        # Виконавець — використовуємо вибрану аптеку/мережу, якщо вибрано конкретну
-        if clean_selected and clean_selected != 'Усі аптеки':
-            executor_name = clean_selected
-        else:
-            # Якщо "Усі аптеки" — беремо з реквізитів (Виконавець або Юридическое лицо)
-            # But reject client-like values
-            executor_val = matched_row.get('Виконавець')
-            if not _is_valid_entity(executor_val):
-                executor_val = matched_row.get('Юридическое лицо')
-            if not _is_valid_entity(executor_val):
-                executor_val = executor_name  # DEFAULT_EXECUTOR_NAME
-            executor_name = str(executor_val)
+        # Виконавець — ЗАВЖДИ беремо з реквізитів (колонка 'Виконавець' або 'Юридическое лицо')
+        executor_val = matched_row.get('Виконавець')
+        if not _is_valid_entity(executor_val):
+            executor_val = matched_row.get('Юридическое лицо')
+        if not _is_valid_entity(executor_val):
+            executor_val = executor_name  # DEFAULT_EXECUTOR_NAME
+        executor_name = str(executor_val)
         # Замовник — пробуємо різні варіанти назв колонки
         for col in CLIENT_COL_VARIANTS:
             if col in matched_row.index and pd.notna(matched_row[col]) and str(matched_row[col]).strip():
