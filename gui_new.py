@@ -6,11 +6,15 @@ PyCharm-style sidebar navigation, light/dark themes, clean UX.
 
 import threading
 import tkinter as tk
+import warnings
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import pandas as pd
+
+# Suppress pandas SQLAlchemy warnings (we use pyodbc directly)
+warnings.filterwarnings('ignore', message='pandas only supports SQLAlchemy connectable')
 from config import (
     SERVICE_PRICES,
     DEFAULT_CONTRACT_NO,
@@ -606,6 +610,8 @@ class SettingsScreen(ThemedFrame):
 
         self.notebook = ttk.Notebook(self, style='Settings.TNotebook')
         self.notebook.grid(row=1, column=0, sticky='nsew', padx=PAD_X, pady=(0, PAD_Y))
+        # Bind tab change event for lazy loading of qualification data
+        self.notebook.bind('<<NotebookTabChanged>>', self._on_tab_changed)
 
         # Tab 1: Service Prices
         self.prices_frame = ThemedFrame(self.notebook, surface=True)
@@ -621,6 +627,16 @@ class SettingsScreen(ThemedFrame):
         self.qual_frame = ThemedFrame(self.notebook, surface=True)
         self.notebook.add(self.qual_frame, text='  Кваліфікація  ')
         self._build_qualification_tab(self.qual_frame)
+
+    def _on_tab_changed(self, event):
+        """Handle tab change - lazy load qualification data when tab is first shown."""
+        if not hasattr(self, '_qual_loaded'):
+            return
+        # Get the currently selected tab
+        current_tab = self.notebook.select()
+        if current_tab == str(self.qual_frame) and not self._qual_loaded:
+            self._load_qualification_data()
+            self._qual_loaded = True
 
     # ---- Tab 1: Service Prices ----
     def _build_prices_tab(self, parent):
@@ -1124,7 +1140,8 @@ class SettingsScreen(ThemedFrame):
                      command=self._save_qual_changes).pack(side='right', padx=4)
 
         self.qual_data = {}  # sku -> {brand, category, status, in_db, matched, vars}
-        self._load_qualification_data()
+        self._qual_loaded = False
+        # Data will be loaded lazily when tab is first shown
 
     def _load_qualification_data(self):
         """Load all SKUs with their qualification status into one unified table."""
