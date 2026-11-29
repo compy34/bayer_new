@@ -515,9 +515,8 @@ class GeneratorScreen(ThemedFrame):
         status_frame.grid(row=2, column=0, sticky='ew', padx=PAD_X, pady=(0, PAD_Y))
         status_frame.columnconfigure(0, weight=1)
 
-        self.status_var = tk.StringVar(value='Готово до роботи')
         self.status_label = ThemedLabel(
-            status_frame, textvariable=self.status_var, style='muted',
+            status_frame, textvariable=self.app.status_var, style='muted',
             font=FONT_MONO, anchor='w', padx=12, pady=8
         )
         self.status_label.grid(row=0, column=0, sticky='ew')
@@ -689,13 +688,11 @@ class SettingsScreen(ThemedFrame):
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
 
-        self.price_tree = ThemedTreeview(table_frame, columns=('brand', 'service1', 'service2'), show='headings')
+        self.price_tree = ThemedTreeview(table_frame, columns=('brand', 'price'), show='headings')
         self.price_tree.heading('brand', text='Бренд')
-        self.price_tree.heading('service1', text='Послуга 1 (грн., без ПДВ)')
-        self.price_tree.heading('service2', text='Послуга 2 (грн., без ПДВ)')
-        self.price_tree.column('brand', width=250, anchor='w')
-        self.price_tree.column('service1', width=180, anchor='e')
-        self.price_tree.column('service2', width=180, anchor='e')
+        self.price_tree.heading('price', text='Ціна послуги (грн., без ПДВ)')
+        self.price_tree.column('brand', width=300, anchor='w')
+        self.price_tree.column('price', width=200, anchor='e')
 
         vsb = ThemedScrollbar(table_frame, orient='vertical', command=self.price_tree.yview)
         self.price_tree.configure(yscrollcommand=vsb.set)
@@ -733,39 +730,38 @@ class SettingsScreen(ThemedFrame):
         for item in self.price_tree.get_children():
             self.price_tree.delete(item)
         prices = get_all_la_prices()
-        for brand, data in sorted(prices.items()):
+        for brand, price in sorted(prices.items()):
             self.price_tree.insert('', 'end', values=(
-                brand, f'{data.get("service1", 0):.2f}', f'{data.get("service2", 0):.2f}'
+                brand, f'{price:.2f}'
             ))
 
     def _edit_price(self, event):
         item = self.price_tree.selection()[0] if self.price_tree.selection() else None
         if not item:
             # Add new
-            values = ('', 0.0, 0.0)
+            values = ('', 0.0)
         else:
             values = self.price_tree.item(item, 'values')
         brand = values[0]
-        s1 = float(values[1]) if values[1] else 0
-        s2 = float(values[2]) if values[2] else 0
+        price = float(values[1]) if values[1] else 0
 
         dialog = tk.Toplevel(self)
-        dialog.title(f'Ціна послуг: {brand}' if brand else 'Нова ціна послуг')
-        dialog.geometry('350x200')
+        dialog.title(f'Ціна послуги: {brand}' if brand else 'Нова ціна послуги')
+        dialog.geometry('350x180')
         dialog.configure(bg=t('bg'))
         dialog.transient(self)
         dialog.grab_set()
 
-        for i, (label, val) in enumerate([('Послуга 1 (грн., без ПДВ)', s1), ('Послуга 2 (грн., без ПДВ)', s2)]):
-            ThemedLabel(dialog, text=label).grid(row=i, column=0, sticky='w', padx=PAD_X, pady=(PAD_Y, 4))
-            entry = ThemedEntry(dialog)
-            entry.insert(0, f'{val:.2f}')
-            entry.grid(row=i, column=1, sticky='ew', padx=PAD_X, pady=(PAD_Y, 4))
-            dialog.grid_columnconfigure(1, weight=1)
-            if i == 0:
-                s1_entry = entry
-            else:
-                s2_entry = entry
+        ThemedLabel(dialog, text='Ціна послуги (грн., без ПДВ):').grid(row=0, column=0, sticky='w', padx=PAD_X, pady=(PAD_Y, 4))
+        price_entry = ThemedEntry(dialog)
+        price_entry.insert(0, f'{price:.2f}')
+        price_entry.grid(row=0, column=1, sticky='ew', padx=PAD_X, pady=(PAD_Y, 4))
+        dialog.grid_columnconfigure(1, weight=1)
+
+        ThemedLabel(dialog, text='Бренд:').grid(row=1, column=0, sticky='w', padx=PAD_X, pady=(PAD_Y, 4))
+        brand_var = tk.StringVar(value=brand)
+        brand_entry = ThemedEntry(dialog, textvariable=brand_var)
+        brand_entry.grid(row=1, column=1, sticky='ew', padx=PAD_X, pady=(PAD_Y, 4))
 
         def save():
             try:
@@ -773,19 +769,14 @@ class SettingsScreen(ThemedFrame):
                 if not b:
                     messagebox.showerror('Помилка', 'Введіть бренд', parent=dialog)
                     return
-                set_la_price(b, float(s1_entry.get()), float(s2_entry.get()))
+                set_la_price(b, float(price_entry.get()))
                 self._refresh_price_table()
                 dialog.destroy()
             except ValueError:
-                messagebox.showerror('Помилка', 'Введіть коректні числа', parent=dialog)
-
-        brand_var = tk.StringVar(value=brand)
-        ThemedLabel(dialog, text='Бренд:').grid(row=2, column=0, sticky='w', padx=PAD_X, pady=(PAD_Y, 4))
-        brand_entry = ThemedEntry(dialog, textvariable=brand_var)
-        brand_entry.grid(row=2, column=1, sticky='ew', padx=PAD_X, pady=(PAD_Y, 4))
+                messagebox.showerror('Помилка', 'Введіть коректне число', parent=dialog)
 
         btn_frame = tk.Frame(dialog, bg=t('bg'))
-        btn_frame.grid(row=3, column=0, columnspan=2, sticky='ew', padx=PAD_X, pady=PAD_Y)
+        btn_frame.grid(row=2, column=0, columnspan=2, sticky='ew', padx=PAD_X, pady=PAD_Y)
         ThemedButton(btn_frame, text='Скасувати', style='secondary', command=dialog.destroy).pack(side='right', padx=4)
         ThemedButton(btn_frame, text='Зберегти', style='success', command=save).pack(side='right')
 
@@ -936,9 +927,10 @@ class SettingsScreen(ThemedFrame):
     def _refresh_mhl_table(self):
         for item in self.mhl_tree.get_children():
             self.mhl_tree.delete(item)
-        targets = get_all_penetration_targets()
-        for brand, target in sorted(targets.items()):
-            self.mhl_tree.insert('', 'end', values=(brand, f'{target:.1f}'))
+        targets_df = get_all_penetration_targets()
+        if not targets_df.empty:
+            for _, row in targets_df.iterrows():
+                self.mhl_tree.insert('', 'end', values=(row['SKU_UA'], f'{row["TARGET"]:.1f}'))
 
     def _edit_mhl_target(self, event):
         item = self.mhl_tree.selection()[0] if self.mhl_tree.selection() else None
@@ -1443,6 +1435,9 @@ class ReportApp:
         self.pharmacy_name_var = tk.StringVar(value='')
         self.year_var = tk.StringVar(value=str(datetime.now().year))
         self.month_var = tk.StringVar(value=f'{datetime.now().month:02d} — {["Січень","Лютий","Березень","Квітень","Травень","Червень","Липень","Серпень","Вересень","Жовтень","Листопад","Грудень"][datetime.now().month-1]}')
+
+        # Status variable (shared across screens)
+        self.status_var = tk.StringVar(value='Готово до роботи')
 
         # Auto-detect requisites
         self._auto_detect_requisites()
