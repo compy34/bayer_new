@@ -5,6 +5,7 @@ import threading
 from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils import get_column_letter
 from act_generator import generate_act_sheet, generate_tma_act_sheet
+import config as _config
 from config import (
     SERVICE_PRICES,
     DB_BRAND_TO_TEMPLATE,
@@ -519,7 +520,7 @@ def get_tma_action_percent(sku_ukr, period_start=None, period_end=None, chain_na
         return 0.0
 
     normalized_sku = str(sku_ukr).strip().casefold()
-    normalized_chain = chain_normalizer.normalize_chain_name(chain_name).casefold() if chain_name else None
+    normalized_chain = normalize_chain_name(chain_name).casefold() if chain_name else None
 
     # Parse period dates
     if isinstance(period_start, str):
@@ -666,6 +667,15 @@ def set_la_price(brand, price):
     """
     load_la_price()
     _la_price_cache[brand] = float(price)
+
+
+def remove_la_price(brand):
+    """Remove a service price from the in-memory cache."""
+    load_la_price()
+    if _la_price_cache and brand in _la_price_cache:
+        del _la_price_cache[brand]
+        return True
+    return False
 
 
 # ============================================================
@@ -1163,7 +1173,7 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
     # Reward row
     mhl_reward_row = mhl_total_row + 1
     # Use template from config (with placeholders for contract_no, contract_date)
-    reward_text = MHL_REWARD_TEXT_TEMPLATE.format(
+    reward_text = _config.MHL_REWARD_TEXT_TEMPLATE.format(
         contract_no=contract_no,
         contract_date=contract_date
     )
@@ -1178,7 +1188,7 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
 
     # Reward amount - calculate from DISPLAYED MHL total * percentage from GUI
     # This matches the "ВСЬОГО закупленого товару" row which uses contract_skus filtering
-    reward_amount = round(mhl_displayed_total * MHL_REWARD_MULTIPLIER, 2)
+    reward_amount = round(mhl_displayed_total * _config.MHL_REWARD_MULTIPLIER, 2)
     reward_cell = ws.cell(mhl_reward_row, 6, reward_amount)
     reward_cell.font = header_font
     reward_cell.alignment = right
@@ -1948,8 +1958,8 @@ def generate_excel_report(
 
     # Calculate reward amounts (what goes into ACT sheets)
     # Reward = service2_total * MHL_REWARD_MULTIPLIER (e.g., 10%)
-    service2_lik = round(service2_lik_raw * MHL_REWARD_MULTIPLIER, 2)
-    service2_dd = round(service2_dd_raw * MHL_REWARD_MULTIPLIER, 2)
+    service2_lik = round(service2_lik_raw * _config.MHL_REWARD_MULTIPLIER, 2)
+    service2_dd = round(service2_dd_raw * _config.MHL_REWARD_MULTIPLIER, 2)
 
     # Period formatting
     period_start = period_start or 'No date'

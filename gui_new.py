@@ -45,10 +45,12 @@ from convertor import (
     set_penetration_target,
     load_mhl_action_percents,
     set_mhl_action_percent_file,
+    set_tma_action_percent_file,
     load_la_price,
     set_la_price_file,
     get_all_la_prices,
     set_la_price,
+    remove_la_price,
     get_mhl_unique_brands,
     get_all_sku_classifications,
     set_sku_classification,
@@ -163,12 +165,12 @@ class ThemedLabel(tk.Label):
     def __init__(self, master, style='main', **kwargs):
         colors = {'main': 'text_main', 'secondary': 'text_secondary', 'muted': 'text_muted',
                   'success': 'success', 'warning': 'warning', 'danger': 'danger'}
+        is_surface = kwargs.pop('surface', False)
         fg = t(colors.get(style, 'text_main'))
-        bg = t('surface') if kwargs.get('surface', False) else t('bg')
-        kwargs.pop('surface', None)
+        bg = t('surface') if is_surface else t('bg')
         super().__init__(master, fg=fg, bg=bg, **kwargs)
         self._style = style
-        self._surface = kwargs.get('surface', False)
+        self._surface = is_surface
 
     def apply_theme(self):
         colors = {'main': 'text_main', 'secondary': 'text_secondary', 'muted': 'text_muted',
@@ -211,8 +213,8 @@ class ThemedButton(tk.Button):
         self.default_bg = bg
         self.hover_bg = hover_bg
         self.default_fg = fg
-        self.bind('<Enter>', lambda e: self.config(bg=hover_bg))
-        self.bind('<Leave>', lambda e: self.config(bg=bg))
+        self.bind('<Enter>', lambda e: self.config(bg=self.hover_bg))
+        self.bind('<Leave>', lambda e: self.config(bg=self.default_bg))
 
     def apply_theme(self):
         bg_key, hover_key, fg_key = self.STYLES.get(self.style_type, self.STYLES['primary'])
@@ -576,27 +578,29 @@ class GeneratorScreen(ThemedFrame):
             row=3, column=4, sticky='w', padx=16, pady=(0, 4)
         )
 
-        # Period: Month + Year (rows 1-2, column 5)
+        # Period: Month + Year (rows 1-3, column 5)
         months = [f'{m:02d} — {n}' for m, n in zip(range(1, 13), [
             'Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
             'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'
         ])]
-
-        # Use ReportApp's StringVars for proper synchronization with data loading
-        ThemedLabel(card, text='Місяць', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=16, pady=(0, 2))
-        self.month_combo = ThemedCombobox(
-            card, textvariable=self.app.month_var, values=months, state='readonly', font=FONT_BODY, width=22
-        )
-        self.month_combo.grid(row=2, column=5, sticky='ew', padx=16, pady=(0, 4))
-
         years = [str(y) for y in range(2024, datetime.now().year + 2)]
-        ThemedLabel(card, text='Рік', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=16, pady=(0, 2))
-        # Year label is in row 1 but we need it visually aligned - move to a separate row or adjust
-        # Actually the year label overlaps with month label - fix by putting year in row 3
-        self.year_combo = ThemedCombobox(
-            card, textvariable=self.app.year_var, values=years, state='readonly', font=FONT_BODY, width=8
+
+        period_frame = ThemedFrame(card, surface=True)
+        period_frame.grid(row=1, column=5, rowspan=3, sticky='ew', padx=16, pady=(0, 4))
+        period_frame.columnconfigure(0, weight=1)
+
+        ThemedLabel(period_frame, text='Місяць', style='secondary', font=FONT_SMALL, surface=True).grid(row=0, column=0, sticky='w', pady=(0, 2))
+        ThemedLabel(period_frame, text='Рік', style='secondary', font=FONT_SMALL, surface=True).grid(row=0, column=1, sticky='w', padx=(8, 0), pady=(0, 2))
+
+        self.month_combo = ThemedCombobox(
+            period_frame, textvariable=self.app.month_var, values=months, state='readonly', font=FONT_BODY, width=18
         )
-        self.year_combo.grid(row=3, column=5, sticky='ew', padx=16, pady=(0, 4))
+        self.month_combo.grid(row=1, column=0, sticky='ew', pady=(0, 4))
+
+        self.year_combo = ThemedCombobox(
+            period_frame, textvariable=self.app.year_var, values=years, state='readonly', font=FONT_BODY, width=8
+        )
+        self.year_combo.grid(row=1, column=1, sticky='ew', padx=(8, 0), pady=(0, 4))
 
         # --- Action Buttons ---
         btn_frame = ThemedFrame(self, surface=True)
@@ -627,7 +631,7 @@ class GeneratorScreen(ThemedFrame):
 
     def apply_theme(self):
         """Apply theme to all themed widgets in GeneratorScreen."""
-        # The recursive _update_all_widgets handles most, but ensure comboboxes update
+        super().apply_theme()
         if hasattr(self, 'pharmacy_combo') and hasattr(self.pharmacy_combo, 'apply_theme'):
             self.pharmacy_combo.apply_theme()
         if hasattr(self, 'month_combo') and hasattr(self.month_combo, 'apply_theme'):
@@ -681,6 +685,19 @@ class SettingsScreen(ThemedFrame):
         self.qual_frame = ThemedFrame(self.notebook, surface=True)
         self.notebook.add(self.qual_frame, text='  Кваліфікація  ')
         self._build_qualification_tab(self.qual_frame)
+
+    def apply_theme(self):
+        super().apply_theme()
+        style = ttk.Style()
+        style.configure('Settings.TNotebook', background=t('bg'), borderwidth=0)
+        style.map('Settings.TNotebook.Tab',
+            background=[('selected', t('surface')), ('!selected', t('bg'))],
+            foreground=[('selected', t('primary')), ('!selected', t('text_secondary'))],
+        )
+        if hasattr(self, 'qual_tree'):
+            self.qual_tree.tag_configure('active', background=t('success_light'))
+            self.qual_tree.tag_configure('local', background=t('primary_light'))
+            self.qual_tree.tag_configure('needs_qual', background=t('bg'))
 
     def _on_tab_changed(self, event):
         """Handle tab change - lazy load qualification data when tab is first shown."""
@@ -814,8 +831,10 @@ class SettingsScreen(ThemedFrame):
         if not item:
             return
         brand = self.price_tree.item(item, 'values')[0]
-        if messagebox.askyesno('Підтвердження', f'Видалити ціни для "{brand}"?', parent=self):
-            self.app.status_var.set('Видалення прайсу не реалізовано (редагуйте файл напряму)')
+        if messagebox.askyesno('Підтвердження', f'Видалити ціну для "{brand}" (у поточній сесії)?', parent=self):
+            if remove_la_price(brand):
+                self._refresh_price_table()
+                self.app.status_var.set(f'Ціну для "{brand}" видалено (у поточній сесії)')
 
     def _save_prices(self):
         self.app.status_var.set('Ціни збережено (автоматично при редагуванні)')
@@ -823,7 +842,7 @@ class SettingsScreen(ThemedFrame):
     # ---- Tab 2: MHL & TMA ----
     def _build_mhl_tma_tab(self, parent):
         parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(1, weight=1)
+        parent.rowconfigure(0, weight=1)
 
         # Two sections: MHL and TMA
         paned = ttk.PanedWindow(parent, orient='vertical')
@@ -841,7 +860,7 @@ class SettingsScreen(ThemedFrame):
 
     def _build_mhl_section(self, parent):
         parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(1, weight=1)
+        parent.rowconfigure(2, weight=1)
 
         # Header
         header = tk.Frame(parent, bg=t('surface'))
@@ -892,32 +911,32 @@ class SettingsScreen(ThemedFrame):
 
     def _build_tma_section(self, parent):
         parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(1, weight=1)
+        parent.rowconfigure(2, weight=1)
 
         # Header
         header = tk.Frame(parent, bg=t('surface'))
-        header.grid(row=0, column=0, sticky='ew', padx=16, pady=12)
-        ThemedLabel(header, text='TMA — Авторизація та налаштування', style='main', font=FONT_SUBTITLE).pack(side='left')
+        header.grid(row=0, column=0, sticky='ew', padx=16, pady=(12, 6))
+        ThemedLabel(header, text='TMA — Авторизація та налаштування', style='main', font=FONT_SUBTITLE, surface=True).pack(side='left')
 
         # TMA action percent file
         settings = tk.Frame(parent, bg=t('surface'))
-        settings.grid(row=0, column=0, sticky='ew', padx=16, pady=(0, 8))
+        settings.grid(row=1, column=0, sticky='ew', padx=16, pady=(0, 8))
         settings.columnconfigure(1, weight=1)
 
-        ThemedLabel(settings, text='Файл % TMA дій:', style='secondary').grid(row=0, column=0, sticky='w')
+        ThemedLabel(settings, text='Файл % TMA дій:', style='secondary', surface=True).grid(row=0, column=0, sticky='w')
         self.tma_percent_file_var = tk.StringVar(value=str(TMA_ACTION_PERCENT_FILE))
         ThemedEntry(settings, textvariable=self.tma_percent_file_var, readonly=True).grid(row=0, column=1, sticky='ew', padx=8)
         ThemedButton(settings, text='Змінити...', style='outline', command=self._select_tma_percent_file).grid(row=0, column=2, padx=4)
 
         # MHL action percent file
-        ThemedLabel(settings, text='Файл % MHL дій:', style='secondary').grid(row=1, column=0, sticky='w', pady=8)
+        ThemedLabel(settings, text='Файл % MHL дій:', style='secondary', surface=True).grid(row=1, column=0, sticky='w', pady=8)
         self.mhl_percent_file_var = tk.StringVar(value=str(MHL_ACTION_PERCENT_FILE))
         ThemedEntry(settings, textvariable=self.mhl_percent_file_var, readonly=True).grid(row=1, column=1, sticky='ew', padx=8)
         ThemedButton(settings, text='Змінити...', style='outline', command=self._select_mhl_percent_file).grid(row=1, column=2, padx=4)
 
         # TMA Auth table
         table_frame = tk.Frame(parent, bg=t('surface'), highlightbackground=t('border'), highlightthickness=1)
-        table_frame.grid(row=1, column=0, sticky='nsew', padx=16, pady=8)
+        table_frame.grid(row=2, column=0, sticky='nsew', padx=16, pady=8)
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
 
@@ -937,7 +956,7 @@ class SettingsScreen(ThemedFrame):
         self.tma_tree.bind('<Double-1>', self._edit_tma_auth)
 
         btn_frame = tk.Frame(parent, bg=t('surface'))
-        btn_frame.grid(row=2, column=0, sticky='ew', padx=16, pady=8)
+        btn_frame.grid(row=3, column=0, sticky='ew', padx=16, pady=8)
         ThemedButton(btn_frame, text='➕ Додати', style='secondary', command=self._add_tma_auth).pack(side='left', padx=4)
         ThemedButton(btn_frame, text='🗑 Видалити', style='danger', command=self._delete_tma_auth).pack(side='left', padx=4)
         ThemedButton(btn_frame, text='💾 Зберегти TMA', style='success', command=self._save_tma_settings).pack(side='right', padx=4)
@@ -956,44 +975,58 @@ class SettingsScreen(ThemedFrame):
         targets_df = get_all_penetration_targets()
         if not targets_df.empty:
             for _, row in targets_df.iterrows():
-                self.mhl_tree.insert('', 'end', values=(row['SKU_UA'], f'{row["TARGET"]:.1f}'))
+                self.mhl_tree.insert('', 'end', values=(row['SKU_UA'], f'{row["TARGET"]:.2f}'))
 
-    def _edit_mhl_target(self, event):
-        item = self.mhl_tree.selection()[0] if self.mhl_tree.selection() else None
-        if not item:
-            return
-        values = self.mhl_tree.item(item, 'values')
-        brand = values[0]
-        target = float(values[1]) if values[1] else 0
-
+    def _open_mhl_target_dialog(self, sku='', target=0.0, is_new=False):
         dialog = tk.Toplevel(self)
-        dialog.title(f'Ціль проникнення: {brand}')
-        dialog.geometry('350x150')
+        dialog.title('Нова ціль проникнення' if is_new else f'Ціль проникнення: {sku}')
+        dialog.geometry('400x180')
         dialog.configure(bg=t('bg'))
         dialog.transient(self)
         dialog.grab_set()
 
-        ThemedLabel(dialog, text='Ціль проникнення (%):').grid(row=0, column=0, sticky='w', padx=PAD_X, pady=PAD_Y)
+        ThemedLabel(dialog, text='SKU / Бренд:').grid(row=0, column=0, sticky='w', padx=PAD_X, pady=(PAD_Y, 4))
+        sku_entry = ThemedEntry(dialog, readonly=not is_new)
+        if not is_new:
+            sku_entry.config(state='normal')
+            sku_entry.insert(0, sku)
+            sku_entry.config(state='readonly')
+        sku_entry.grid(row=0, column=1, sticky='ew', padx=PAD_X, pady=(PAD_Y, 4))
+
+        ThemedLabel(dialog, text='Ціль проникнення (0..1 або %):').grid(row=1, column=0, sticky='w', padx=PAD_X, pady=4)
         entry = ThemedEntry(dialog)
         entry.insert(0, str(target))
-        entry.grid(row=0, column=1, sticky='ew', padx=PAD_X, pady=PAD_Y)
+        entry.grid(row=1, column=1, sticky='ew', padx=PAD_X, pady=4)
         dialog.grid_columnconfigure(1, weight=1)
 
         def save():
+            sku_val = sku_entry.get().strip()
+            if not sku_val:
+                messagebox.showerror('Помилка', 'Введіть SKU / бренд', parent=dialog)
+                return
             try:
-                set_penetration_target(brand, float(entry.get()))
+                set_penetration_target(sku_val, float(entry.get().replace(',', '.')))
                 self._refresh_mhl_table()
                 dialog.destroy()
             except ValueError:
                 messagebox.showerror('Помилка', 'Введіть коректне число', parent=dialog)
 
         btn_frame = tk.Frame(dialog, bg=t('bg'))
-        btn_frame.grid(row=1, column=0, columnspan=2, sticky='ew', padx=PAD_X, pady=PAD_Y)
+        btn_frame.grid(row=2, column=0, columnspan=2, sticky='ew', padx=PAD_X, pady=PAD_Y)
         ThemedButton(btn_frame, text='Скасувати', style='secondary', command=dialog.destroy).pack(side='right', padx=4)
         ThemedButton(btn_frame, text='Зберегти', style='success', command=save).pack(side='right')
 
+    def _edit_mhl_target(self, event):
+        item = self.mhl_tree.selection()[0] if self.mhl_tree.selection() else None
+        if not item:
+            return
+        values = self.mhl_tree.item(item, 'values')
+        sku = values[0]
+        target = float(values[1]) if values[1] else 0.0
+        self._open_mhl_target_dialog(sku=sku, target=target, is_new=False)
+
     def _add_mhl_target(self):
-        self._edit_mhl_target(None)
+        self._open_mhl_target_dialog(is_new=True)
 
     def _delete_mhl_target(self):
         item = self.mhl_tree.selection()[0] if self.mhl_tree.selection() else None
@@ -1019,14 +1052,16 @@ class SettingsScreen(ThemedFrame):
     def _select_tma_percent_file(self):
         filename = filedialog.askopenfilename(title='Виберіть файл % TMA', filetypes=[('Excel', '*.xlsx *.xls')])
         if filename:
-            set_mhl_action_percent_file(filename)
+            set_tma_action_percent_file(filename)
             self.tma_percent_file_var.set(filename)
+            self.app.status_var.set(f'Файл % TMA завантажено: {Path(filename).name}')
 
     def _select_mhl_percent_file(self):
         filename = filedialog.askopenfilename(title='Виберіть файл % MHL', filetypes=[('Excel', '*.xlsx *.xls')])
         if filename:
             set_mhl_action_percent_file(filename)
             self.mhl_percent_file_var.set(filename)
+            self.app.status_var.set(f'Файл % MHL завантажено: {Path(filename).name}')
 
     def _refresh_tma_table(self):
         for item in self.tma_tree.get_children():
@@ -1063,8 +1098,16 @@ class SettingsScreen(ThemedFrame):
             entries[label] = entry
 
         def save():
-            set_tma_auth_amount(pharmacy, float(entries['ЛІК (грн., без ПДВ)'].get()), float(entries['ДД (грн., без ПДВ)'].get()))
+            try:
+                lik_val = float(entries['ЛІК (грн., без ПДВ)'].get().replace(',', '.'))
+                dd_val = float(entries['ДД (грн., без ПДВ)'].get().replace(',', '.'))
+            except ValueError:
+                messagebox.showerror('Помилка', 'Введіть коректне число', parent=dialog)
+                return
+            set_tma_auth_amount(pharmacy, True, lik_val)
+            set_tma_auth_amount(pharmacy, False, dd_val)
             self._refresh_tma_table()
+            self.app._on_pharmacy_change()
             dialog.destroy()
 
         btn_frame = tk.Frame(dialog, bg=t('bg'))
@@ -1099,8 +1142,16 @@ class SettingsScreen(ThemedFrame):
             if not ph:
                 messagebox.showerror('Помилка', 'Вкажіть мережу', parent=dialog)
                 return
-            set_tma_auth_amount(ph, float(entries['ЛІК (грн., без ПДВ)'].get()), float(entries['ДД (грн., без ПДВ)'].get()))
+            try:
+                lik_val = float(entries['ЛІК (грн., без ПДВ)'].get().replace(',', '.'))
+                dd_val = float(entries['ДД (грн., без ПДВ)'].get().replace(',', '.'))
+            except ValueError:
+                messagebox.showerror('Помилка', 'Введіть коректне число', parent=dialog)
+                return
+            set_tma_auth_amount(ph, True, lik_val)
+            set_tma_auth_amount(ph, False, dd_val)
             self._refresh_tma_table()
+            self.app._on_pharmacy_change()
             dialog.destroy()
 
         btn_frame = tk.Frame(dialog, bg=t('bg'))
@@ -1203,60 +1254,84 @@ class SettingsScreen(ThemedFrame):
         for item in self.qual_tree.get_children():
             self.qual_tree.delete(item)
 
+        canonical_names = {}
+
         # Get active SKUs from contract_skus (in DB)
+        db_sku_map = {}
         try:
             db_skus = load_contract_skus()
-            db_sku_set = {row['sku_ukr'] for row in db_skus}
-            db_sku_map = {row['sku_ukr']: {'brand': row.get('brand', ''), 'category': row.get('category', '')} for row in db_skus}
+            if db_skus is not None and not db_skus.empty:
+                for _, row in db_skus.iterrows():
+                    sku = str(row.get('sku_ukr', '')).strip()
+                    if not sku:
+                        continue
+                    key = sku.casefold()
+                    canonical_names.setdefault(key, sku)
+                    brand = '' if pd.isna(row.get('brand')) else str(row.get('brand', '')).strip()
+                    cat = '' if pd.isna(row.get('category')) else str(row.get('category', '')).strip().upper()
+                    db_sku_map[key] = {'brand': brand, 'category': cat}
         except Exception:
-            db_sku_set = set()
             db_sku_map = {}
 
         # Get local classifications (JSON)
+        local_map = {}
         local_classifications = get_all_sku_classifications()
-        local_sku_set = set(local_classifications.keys()) if not local_classifications.empty else set()
+        if local_classifications is not None and not local_classifications.empty:
+            for _, row in local_classifications.iterrows():
+                sku = str(row.get('SKU', '')).strip()
+                if not sku:
+                    continue
+                key = sku.casefold()
+                canonical_names.setdefault(key, sku)
+                brand = '' if pd.isna(row.get('BRAND')) else str(row.get('BRAND', '')).strip()
+                cat = '' if pd.isna(row.get('CATEGORY')) else str(row.get('CATEGORY', '')).strip().upper()
+                local_map[key] = {'brand': brand, 'category': cat}
 
         # Get active products from DB (calc_KA)
+        active_map = {}
         try:
             active_db = get_all_active_skus()
-            active_skus = {row['SKU_UA'] for row in active_db}
+            if active_db is not None and not active_db.empty:
+                for _, row in active_db.iterrows():
+                    sku = str(row.get('SKU_UA', '')).strip()
+                    if not sku:
+                        continue
+                    key = sku.casefold()
+                    canonical_names[key] = sku  # prefer original DB casing
+                    brand = '' if pd.isna(row.get('BRAND')) else str(row.get('BRAND', '')).strip()
+                    active_map[key] = brand
         except Exception:
-            active_skus = set()
+            active_map = {}
 
-        # Combine all SKUs
-        all_skus = active_skus | db_sku_set | local_sku_set
+        # Combine all SKUs by normalized key
+        all_keys = set(active_map) | set(db_sku_map) | set(local_map)
+        lik_brands = {b.lower() for b in LIK_BRANDS_TEMPLATE}
+        dd_brands = {b.lower() for b in DD_BRANDS_TEMPLATE}
 
-        for sku in sorted(all_skus):
-            in_db = sku in db_sku_set
-            in_local = sku in local_sku_set
-            is_active = sku in active_skus
+        for key in sorted(all_keys, key=lambda k: canonical_names[k].casefold()):
+            sku = canonical_names[key]
+            in_db = key in db_sku_map
+            in_local = key in local_map
 
             if in_db:
-                brand = db_sku_map.get(sku, {}).get('brand', '')
-                category = db_sku_map.get(sku, {}).get('category', '')
+                brand = db_sku_map[key].get('brand', '') or active_map.get(key, '')
+                category = db_sku_map[key].get('category', '')
                 status = 'Активний (БД)'
+                status_tag = 'active'
             elif in_local:
-                brand = local_classifications.get(sku, {}).get('brand', '')
-                category = local_classifications.get(sku, {}).get('category', '')
+                brand = local_map[key].get('brand', '') or active_map.get(key, '')
+                category = local_map[key].get('category', '')
                 status = 'Локальний JSON'
+                status_tag = 'local'
             else:
-                brand = ''
+                brand = active_map.get(key, '')
                 category = ''
                 status = 'Потребує кваліфікації'
+                status_tag = 'needs_qual'
 
             # Check if brand is matched to known template brands
             brand_lower = brand.lower() if brand else ''
-            lik_brands = {b.lower() for b in LIK_BRANDS_TEMPLATE}
-            dd_brands = {b.lower() for b in DD_BRANDS_TEMPLATE}
             matched = 'Так' if (brand_lower in lik_brands or brand_lower in dd_brands) else 'Ні'
-
-            # Status badge color
-            if status == 'Активний (БД)':
-                status_tag = 'active'
-            elif status == 'Локальний JSON':
-                status_tag = 'local'
-            else:
-                status_tag = 'needs_qual'
 
             item_id = self.qual_tree.insert('', 'end', values=(
                 sku, brand, category, status, 'Так' if in_db else 'Ні', matched
@@ -1321,10 +1396,10 @@ class SettingsScreen(ThemedFrame):
         def save():
             new_brand = brand_var.get().strip()
             new_cat = cat_var.get().strip()
-            if new_cat and new_cat not in ('ЛІК', 'ДД'):
-                messagebox.showerror('Помилка', 'Категорія має бути ЛІК або ДД', parent=dialog)
+            if new_cat not in ('ЛІК', 'ДД'):
+                messagebox.showerror('Помилка', 'Оберіть категорію ЛІК або ДД', parent=dialog)
                 return
-            set_sku_classification(sku, new_cat if new_cat else None, new_brand if new_brand else None)
+            set_sku_classification(sku, new_cat, new_brand)
             self._load_qualification_data()
             dialog.destroy()
 
@@ -1341,7 +1416,7 @@ class SettingsScreen(ThemedFrame):
         for item in selected:
             sku = self.qual_tree.item(item, 'values')[0]
             current_brand = self.qual_data.get(sku, {}).get('brand', '')
-            set_sku_classification(sku, category, current_brand if current_brand else None)
+            set_sku_classification(sku, category, current_brand)
         self._load_qualification_data()
         self.app.status_var.set(f'Призначено {category} для {len(selected)} продукт(ів)')
 
@@ -1380,15 +1455,20 @@ class SettingsScreen(ThemedFrame):
         try:
             create_contract_skus_table()
             db_skus = load_contract_skus()
-            if not db_skus:
+            if db_skus is None or db_skus.empty:
                 messagebox.showinfo('Інфо', 'Таблиця contract_skus порожня', parent=self)
                 return
-            # Force refresh local classifications
-            from convertor import load_sku_classification
-            load_sku_classification()
+            updated = 0
+            for _, row in db_skus.iterrows():
+                sku = str(row.get('sku_ukr', '')).strip()
+                cat = str(row.get('category', '')).strip().upper()
+                brand = '' if pd.isna(row.get('brand')) else str(row.get('brand', '')).strip()
+                if sku and cat in ('ЛІК', 'ДД'):
+                    set_sku_classification(sku, cat, brand)
+                    updated += 1
             self._load_qualification_data()
-            self.app.status_var.set(f'JSON оновлено з БД: {len(db_skus)} продукт(ів)')
-            messagebox.showinfo('Готово', f'Локальний JSON оновлено з БД ({len(db_skus)} продуктів)', parent=self)
+            self.app.status_var.set(f'JSON оновлено з БД: {updated} продукт(ів)')
+            messagebox.showinfo('Готово', f'Локальний JSON оновлено з БД ({updated} продуктів)', parent=self)
         except Exception as e:
             messagebox.showerror('Помилка', f'Не вдалося оновити JSON: {e}', parent=self)
 
@@ -1466,14 +1546,13 @@ class ReportApp:
         # Status variable (shared across screens)
         self.status_var = tk.StringVar(value='Готово до роботи')
 
-        # Auto-detect requisites (loads files but doesn't populate pharmacy combo)
-        self._auto_detect_requisites()
-
-        # Build UI
+        # Build UI first so widgets/vars exist for auto-detected requisites
         self._build_ui()
 
-        # Pharmacy combo stays disabled with placeholder until user explicitly selects requisites
-        # _update_pharmacy_combo() will be called from select_requisites_file()
+        # Auto-detect requisites and populate pharmacy combo if found
+        self._auto_detect_requisites()
+        if self.df_req_lik is not None or self.df_req_dd is not None:
+            self._update_pharmacy_combo()
 
     def _build_ui(self):
         self.root.columnconfigure(1, weight=1)
@@ -1540,7 +1619,8 @@ class ReportApp:
             self.settings_screen._refresh_price_table()
             self.settings_screen._refresh_mhl_table()
             self.settings_screen._refresh_tma_table()
-            self.settings_screen._load_qualification_data()
+            if getattr(self.settings_screen, '_qual_loaded', False):
+                self.settings_screen._load_qualification_data()
 
     def _update_all_widgets(self, widget):
         for child in widget.winfo_children():
@@ -1701,6 +1781,10 @@ class ReportApp:
         if self.loading:
             return
 
+        if str(self.generator_screen.pharmacy_combo.cget('state')) == 'disabled':
+            messagebox.showwarning('Попередження', 'Спочатку оберіть файли реквізитів та мережу.')
+            return
+
         self.loading = True
         self.generator_screen.load_btn.set_loading(True)
         self.status_var.set(f'Завантаження даних за {period[0]} — {period[1]}...')
@@ -1805,7 +1889,7 @@ class ReportApp:
         if self.loaded_period != period:
             raise ValueError('Спочатку завантажте дані для вказаного періоду.')
         pharmacy_df = self._filtered_pharmacy_data()
-        mhl_df = self.df_mhl
+        mhl_df = self._filtered_mhl_data()
         if (pharmacy_df is None or pharmacy_df.empty) and (mhl_df is None or mhl_df.empty):
             raise ValueError('Немає даних для цієї мережі.')
         report = build_report_dataframe(pharmacy_df)
@@ -1886,7 +1970,7 @@ class ReportApp:
                 period_start=start, period_end=end,
                 selected_pharmacy=pharmacy,
                 mhl_df=self._filtered_mhl_data(),
-                full_mhl_data=self.df_mhl,
+                full_mhl_df=self.df_mhl,
                 offtake_df=self.df_tma_offtake,
             )
             self.last_report_file = filename

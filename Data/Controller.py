@@ -207,7 +207,11 @@ def get_tma_offtake_data(period_start, period_end, chain_name=None):
 
 
 def get_requisites_data():
-    return load_requisites_file(PROJECT_ROOT / 'rekvizity.xlsx')
+    for filename in ('rekvizity.xlsx', 'requzity.xlsx'):
+        candidate = PROJECT_ROOT / filename
+        if candidate.exists():
+            return load_requisites_file(candidate)
+    return load_requisites_file(PROJECT_ROOT / 'requzity.xlsx')
 
 
 def load_requisites_file(filename):
