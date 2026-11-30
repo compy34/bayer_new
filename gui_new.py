@@ -516,28 +516,34 @@ class GeneratorScreen(ThemedFrame):
 
     def _build_ui(self):
         # Title
-        title_bar = tk.Frame(self, bg=t('bg'))
+        title_bar = ThemedFrame(self, surface=False)
         title_bar.grid(row=0, column=0, sticky='ew', padx=PAD_X, pady=(PAD_Y, 8))
         ThemedLabel(title_bar, text='Генератор звітів', style='main', font=FONT_TITLE).pack(side='left')
 
         # Main content area - single compact card
         card = ThemedFrame(self, surface=True)
         card.grid(row=1, column=0, sticky='ew', padx=PAD_X, pady=(0, PAD_Y))
+        # Column layout:
+        # 0: Category label (ЛИК:/ДД:)
+        # 1: File entry (expandable)
+        # 2: Select button
+        # 3: Check indicator
+        # 4: Pharmacy section
+        # 5: Period section
         card.columnconfigure(1, weight=1)
-        card.columnconfigure(3, weight=1)
+        card.columnconfigure(4, weight=1)
         card.columnconfigure(5, weight=1)
 
-        # Row 0: Labels
-        ThemedLabel(card, text='Реквізити', style='secondary', font=FONT_SMALL).grid(row=0, column=0, sticky='w', padx=16, pady=(12, 2))
-        ThemedLabel(card, text='Мережа', style='secondary', font=FONT_SMALL).grid(row=0, column=2, sticky='w', padx=(24, 2))
-        ThemedLabel(card, text='Період', style='secondary', font=FONT_SMALL).grid(row=0, column=4, sticky='w', padx=(24, 2))
+        # Row 0: Section headers
+        ThemedLabel(card, text='Реквізити', style='secondary', font=FONT_SMALL).grid(row=0, column=0, columnspan=4, sticky='w', padx=16, pady=(12, 2))
+        ThemedLabel(card, text='Мережа', style='secondary', font=FONT_SMALL).grid(row=0, column=4, sticky='w', padx=16, pady=(12, 2))
+        ThemedLabel(card, text='Період', style='secondary', font=FONT_SMALL).grid(row=0, column=5, sticky='w', padx=16, pady=(12, 2))
 
         # Row 1: ЛИК requisites
         ThemedLabel(card, text='ЛІК:', style='main', font=FONT_BODY).grid(row=1, column=0, sticky='w', padx=16, pady=2)
-        self.req_lik_var = tk.StringVar()
-        self.req_lik_entry = ThemedEntry(card, readonly=True, textvariable=self.req_lik_var)
+        self.req_lik_entry = ThemedEntry(card, readonly=True, textvariable=self.app.requisites_lik_var)
         self.req_lik_entry.grid(row=1, column=1, sticky='ew', padx=(4, 8), pady=2)
-        self.req_lik_btn = ThemedButton(card, text='📁 Вибрати', style='secondary',
+        self.req_lik_btn = ThemedButton(card, text='Вибрати', style='secondary',
                                          command=lambda: self.app.select_requisites_file('lik'))
         self.req_lik_btn.grid(row=1, column=2, sticky='w', padx=(0, 8), pady=2)
         self.req_lik_check_var = tk.BooleanVar(value=False)
@@ -546,31 +552,31 @@ class GeneratorScreen(ThemedFrame):
 
         # Row 2: ДД requisites
         ThemedLabel(card, text='ДД:', style='main', font=FONT_BODY).grid(row=2, column=0, sticky='w', padx=16, pady=2)
-        self.req_dd_var = tk.StringVar()
-        self.req_dd_entry = ThemedEntry(card, readonly=True, textvariable=self.req_dd_var)
+        self.req_dd_entry = ThemedEntry(card, readonly=True, textvariable=self.app.requisites_dd_var)
         self.req_dd_entry.grid(row=2, column=1, sticky='ew', padx=(4, 8), pady=2)
-        self.req_dd_btn = ThemedButton(card, text='📁 Вибрати', style='secondary',
+        self.req_dd_btn = ThemedButton(card, text='Вибрати', style='secondary',
                                         command=lambda: self.app.select_requisites_file('dd'))
         self.req_dd_btn.grid(row=2, column=2, sticky='w', padx=(0, 8), pady=2)
         self.req_dd_check_var = tk.BooleanVar(value=False)
         self.req_dd_check = ThemedCheckbutton(card, variable=self.req_dd_check_var, state='disabled')
         self.req_dd_check.grid(row=2, column=3, sticky='w', padx=(0, 16), pady=2)
 
-        # Pharmacy dropdown (spans rows 1-2)
-        self.pharmacy_var = tk.StringVar()
+        # Pharmacy section (rows 1-2, column 4)
         self.pharmacy_combo = ThemedCombobox(
-            card, textvariable=self.pharmacy_var, state='readonly', font=FONT_BODY
+            card, textvariable=self.app.pharmacy_name_var, state='disabled', font=FONT_BODY
         )
-        self.pharmacy_combo.grid(row=1, column=2, columnspan=2, rowspan=2, sticky='ew', padx=(0, 8), pady=(4, 4))
+        self.pharmacy_combo.grid(row=1, column=4, rowspan=2, sticky='ew', padx=16, pady=(4, 4))
         self.pharmacy_combo.bind('<<ComboboxSelected>>', lambda e: self.app._on_pharmacy_change())
+        # Placeholder text when disabled
+        self.app.pharmacy_name_var.set('Спочатку оберіть реквізити')
 
-        # TMA auth preview
-        self.tma_auth_var = tk.StringVar(value='ТМА: виберіть мережу')
+        # TMA auth preview (row 3, column 4)
+        self.tma_auth_var = tk.StringVar(value='')
         ThemedLabel(card, textvariable=self.tma_auth_var, style='muted', font=FONT_SMALL).grid(
-            row=3, column=2, columnspan=2, sticky='w', padx=8, pady=(0, 4)
+            row=3, column=4, sticky='w', padx=16, pady=(0, 4)
         )
 
-        # Period: Month + Year
+        # Period: Month + Year (rows 1-2, column 5)
         months = [f'{m:02d} — {n}' for m, n in zip(range(1, 13), [
             'Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
             'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'
@@ -578,22 +584,24 @@ class GeneratorScreen(ThemedFrame):
         current_month = f'{datetime.now().month:02d} — {months[datetime.now().month - 1].split(" — ")[1]}'
 
         self.month_var = tk.StringVar(value=current_month)
-        ThemedLabel(card, text='Місяць', style='secondary', font=FONT_SMALL).grid(row=1, column=4, sticky='w', padx=8, pady=(0, 2))
+        ThemedLabel(card, text='Місяць', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=16, pady=(0, 2))
         self.month_combo = ThemedCombobox(
             card, textvariable=self.month_var, values=months, state='readonly', font=FONT_BODY, width=22
         )
-        self.month_combo.grid(row=2, column=4, sticky='ew', padx=8, pady=(0, 4))
+        self.month_combo.grid(row=2, column=5, sticky='ew', padx=16, pady=(0, 4))
 
         years = [str(y) for y in range(2024, datetime.now().year + 2)]
         self.year_var = tk.StringVar(value=str(datetime.now().year))
-        ThemedLabel(card, text='Рік', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=8, pady=(0, 2))
+        ThemedLabel(card, text='Рік', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=16, pady=(0, 2))
+        # Year label is in row 1 but we need it visually aligned - move to a separate row or adjust
+        # Actually the year label overlaps with month label - fix by putting year in row 3
         self.year_combo = ThemedCombobox(
             card, textvariable=self.year_var, values=years, state='readonly', font=FONT_BODY, width=8
         )
-        self.year_combo.grid(row=2, column=5, sticky='ew', padx=(8, 16), pady=(0, 4))
+        self.year_combo.grid(row=3, column=5, sticky='ew', padx=16, pady=(0, 4))
 
         # --- Action Buttons ---
-        btn_frame = tk.Frame(self, bg=t('bg'))
+        btn_frame = ThemedFrame(self, surface=True)
         btn_frame.grid(row=2, column=0, sticky='ew', padx=PAD_X, pady=(8, 0))
 
         self.load_btn = ThemedButton(btn_frame, text='🔄 Завантажити з БД', style='primary',
@@ -618,6 +626,16 @@ class GeneratorScreen(ThemedFrame):
             font=FONT_MONO, anchor='w', padx=12, pady=8
         )
         self.status_label.grid(row=0, column=0, sticky='ew')
+
+    def apply_theme(self):
+        """Apply theme to all themed widgets in GeneratorScreen."""
+        # The recursive _update_all_widgets handles most, but ensure comboboxes update
+        if hasattr(self, 'pharmacy_combo') and hasattr(self.pharmacy_combo, 'apply_theme'):
+            self.pharmacy_combo.apply_theme()
+        if hasattr(self, 'month_combo') and hasattr(self.month_combo, 'apply_theme'):
+            self.month_combo.apply_theme()
+        if hasattr(self, 'year_combo') and hasattr(self.year_combo, 'apply_theme'):
+            self.year_combo.apply_theme()
 
 
 class SettingsScreen(ThemedFrame):
@@ -1450,14 +1468,14 @@ class ReportApp:
         # Status variable (shared across screens)
         self.status_var = tk.StringVar(value='Готово до роботи')
 
-        # Auto-detect requisites
+        # Auto-detect requisites (loads files but doesn't populate pharmacy combo)
         self._auto_detect_requisites()
 
         # Build UI
         self._build_ui()
 
-        # Update pharmacy combo
-        self._update_pharmacy_combo()
+        # Pharmacy combo stays disabled with placeholder until user explicitly selects requisites
+        # _update_pharmacy_combo() will be called from select_requisites_file()
 
     def _build_ui(self):
         self.root.columnconfigure(1, weight=1)
@@ -1616,27 +1634,41 @@ class ReportApp:
         self._update_pharmacy_combo()
 
     def _update_pharmacy_combo(self):
+        """Update pharmacy combo with chains from loaded requisites files.
+        Enables the combo only when at least one requisites file is loaded."""
         all_chains = set()
+        has_requisites = False
         for df_req in [self.df_req_lik, self.df_req_dd]:
-            if df_req is None or df_req.empty:
-                continue
-            target_col = None
-            for col in ['chain_name', 'Клиент из базы данных', 'Мережа', 'Назва']:
-                if col in df_req.columns:
-                    target_col = col
-                    break
-            if target_col:
-                chains = df_req[target_col].dropna().astype(str).str.strip()
-                all_chains.update(c for c in chains.unique() if c and c.lower() != 'nan')
+            if df_req is not None and not df_req.empty:
+                has_requisites = True
+                target_col = None
+                for col in ['chain_name', 'Клиент из базы данных', 'Мережа', 'Назва']:
+                    if col in df_req.columns:
+                        target_col = col
+                        break
+                if target_col:
+                    chains = df_req[target_col].dropna().astype(str).str.strip()
+                    all_chains.update(c for c in chains.unique() if c and c.lower() != 'nan')
 
-        if all_chains:
+        combo = self.generator_screen.pharmacy_combo
+        if has_requisites and all_chains:
             unique = sorted(all_chains)
-            self.generator_screen.pharmacy_combo['values'] = tuple(unique)
-            self.generator_screen.pharmacy_combo.current(0)
+            combo['values'] = tuple(unique)
+            combo.config(state='readonly')
+            combo.current(0)
             self._on_pharmacy_change()
             self.status_var.set(f'Завантажено мереж: {len(unique)}')
+        elif has_requisites:
+            # Requisites loaded but no chains found
+            combo['values'] = ()
+            combo.config(state='disabled')
+            self.pharmacy_name_var.set('Мережі не знайдено в реквізитах')
+            self.status_var.set('Реквізити завантажено, але мережі не знайдено')
         else:
-            self.generator_screen.pharmacy_combo['values'] = ()
+            # No requisites loaded
+            combo['values'] = ()
+            combo.config(state='disabled')
+            self.pharmacy_name_var.set('Спочатку оберіть реквізити')
             self.status_var.set('Реквізити не завантажені')
 
     def _on_pharmacy_change(self):
