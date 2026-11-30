@@ -22,6 +22,12 @@ Thumbs.db
 # Test files
 test_*.xlsx
 test_*.py
+test_data_output/
+тест_*.xlsx
+
+# Dev/assistant artifacts
+input_for_claude/
+.claude/
 
 # Local config
 local_config.py
