@@ -581,22 +581,20 @@ class GeneratorScreen(ThemedFrame):
             'Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
             'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'
         ])]
-        current_month = f'{datetime.now().month:02d} — {months[datetime.now().month - 1].split(" — ")[1]}'
 
-        self.month_var = tk.StringVar(value=current_month)
+        # Use ReportApp's StringVars for proper synchronization with data loading
         ThemedLabel(card, text='Місяць', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=16, pady=(0, 2))
         self.month_combo = ThemedCombobox(
-            card, textvariable=self.month_var, values=months, state='readonly', font=FONT_BODY, width=22
+            card, textvariable=self.app.month_var, values=months, state='readonly', font=FONT_BODY, width=22
         )
         self.month_combo.grid(row=2, column=5, sticky='ew', padx=16, pady=(0, 4))
 
         years = [str(y) for y in range(2024, datetime.now().year + 2)]
-        self.year_var = tk.StringVar(value=str(datetime.now().year))
         ThemedLabel(card, text='Рік', style='secondary', font=FONT_SMALL).grid(row=1, column=5, sticky='w', padx=16, pady=(0, 2))
         # Year label is in row 1 but we need it visually aligned - move to a separate row or adjust
         # Actually the year label overlaps with month label - fix by putting year in row 3
         self.year_combo = ThemedCombobox(
-            card, textvariable=self.year_var, values=years, state='readonly', font=FONT_BODY, width=8
+            card, textvariable=self.app.year_var, values=years, state='readonly', font=FONT_BODY, width=8
         )
         self.year_combo.grid(row=3, column=5, sticky='ew', padx=16, pady=(0, 4))
 
