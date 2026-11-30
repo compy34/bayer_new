@@ -1708,7 +1708,7 @@ class ReportApp:
         selected = self.pharmacy_name_var.get().strip()
 
         def load():
-            data = mhl_data = offtake_data = None
+            data = mhl_df = offtake_data = None
             data_error = mhl_error = offtake_error = None
             try:
                 data = get_pharmacy_data(*period, chain_name=selected if selected else None)
@@ -1717,7 +1717,7 @@ class ReportApp:
             except Exception as e:
                 data_error = DataLoadError(f'Несподівана помилка: {e}')
             try:
-                mhl_data = get_mhl_data(*period, chain_name=selected if selected else None)
+                mhl_df = get_mhl_data(*period, chain_name=selected if selected else None)
             except DataLoadError as e:
                 mhl_error = e
             except Exception as e:
@@ -1729,20 +1729,20 @@ class ReportApp:
             except Exception as e:
                 offtake_error = DataLoadError(f'Несподівана помилка offtake: {e}')
 
-            self.root.after(0, lambda: self._data_loaded(data, mhl_data, offtake_data, period,
+            self.root.after(0, lambda: self._data_loaded(data, mhl_df, offtake_data, period,
                                                           data_error, mhl_error, offtake_error))
 
         threading.Thread(target=load, daemon=True).start()
 
-    def _data_loaded(self, data, mhl_data, offtake_data, period, data_error=None, mhl_error=None, offtake_error=None):
+    def _data_loaded(self, data, mhl_df, offtake_data, period, data_error=None, mhl_error=None, offtake_error=None):
         self.loading = False
         self.generator_screen.load_btn.set_loading(False)
         self.df = data
-        self.df_mhl = mhl_data
+        self.df_mhl = mhl_df
         self.df_tma_offtake = offtake_data
 
         has_pharm = data is not None and not data.empty
-        has_mhl = mhl_data is not None and not mhl_data.empty
+        has_mhl = mhl_df is not None and not mhl_df.empty
 
         if data_error:
             self.loaded_period = None
@@ -1752,13 +1752,13 @@ class ReportApp:
             self.status_var.set('Дані відсутні за цей період.')
         else:
             self.loaded_period = period
-            lik_c, dd_c, unk_c = mhl_brand_counts(mhl_data)
+            lik_c, dd_c, unk_c = mhl_brand_counts(mhl_df)
             status = f'Звіт: {len(data) if has_pharm else 0} рядків'
             if mhl_error:
                 status += f'; помилка MHL: {mhl_error}'
             else:
-                unk_s = mhl_unknown_samples(mhl_data)
-                status += f'; MHL: {len(mhl_data) if has_mhl else 0} рядків; ЛІК: {lik_c}; ДД: {dd_c}; невідомі: {unk_c}'
+                unk_s = mhl_unknown_samples(mhl_df)
+                status += f'; MHL: {len(mhl_df) if has_mhl else 0} рядків; ЛІК: {lik_c}; ДД: {dd_c}; невідомі: {unk_c}'
                 if unk_s:
                     status += f'; приклади: {" | ".join(unk_s)}'
             self.status_var.set(status)
