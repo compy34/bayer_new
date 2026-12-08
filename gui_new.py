@@ -881,21 +881,55 @@ def compute_summary(pharmacy_df, mhl_df):
 
 
 def read_contract_file(path):
-    """Read 'для договорів' file -> (items, skipped_count). Columns are matched case-insensitively."""
+    """Read 'для договорів' file -> (items, skipped_count). Columns are matched case-insensitively.
+
+    Accepts various column name variants:
+      - SKU: sku_ukr, SKU_UA, sku, назва товару, продукт
+      - Category: category, категорія, type, тип
+      - Brand: brand, бренд, бренд_укр, trademark
+    """
     path = Path(path)
     if path.suffix.lower() == '.csv':
         df = pd.read_csv(path, dtype=str, encoding='utf-8-sig', sep=None, engine='python')
     else:
         df = pd.read_excel(path, dtype=str)
+
+    # Map lowercase column names to actual column names
     columns = {str(c).strip().lower(): c for c in df.columns}
-    if 'sku_ukr' not in columns or 'category' not in columns:
-        raise ValueError(f'Файл має містити колонки sku_ukr та category (brand — необовʼязково).\n'
-                         f'Знайдено: {", ".join(map(str, df.columns))}')
+
+    # Find SKU column (try multiple variants)
+    sku_col = None
+    for variant in ('sku_ukr', 'sku_ua', 'sku', 'назва товару', 'продукт', 'назва'):
+        if variant in columns:
+            sku_col = columns[variant]
+            break
+
+    # Find Category column
+    cat_col = None
+    for variant in ('category', 'категорія', 'type', 'тип'):
+        if variant in columns:
+            cat_col = columns[variant]
+            break
+
+    # Find Brand column (optional)
+    brand_col = None
+    for variant in ('brand', 'бренд', 'бренд_укр', 'trademark', 'торгова марка'):
+        if variant in columns:
+            brand_col = columns[variant]
+            break
+
+    if not sku_col or not cat_col:
+        raise ValueError(
+            f'Файл має містити колонку з SKU (sku_ukr, SKU_UA, sku, назва товару) '
+            f'та колонку з категорією (category, категорія).\n'
+            f'Знайдено колонки: {", ".join(map(str, df.columns))}'
+        )
+
     items, skipped = [], 0
     for _, row in df.iterrows():
-        sku = clean_text(row.get(columns['sku_ukr']))
-        category = normalize_category(row.get(columns['category']))
-        brand = clean_text(row.get(columns['brand'])) if 'brand' in columns else ''
+        sku = clean_text(row.get(sku_col))
+        category = normalize_category(row.get(cat_col))
+        brand = clean_text(row.get(brand_col)) if brand_col else ''
         if sku and category:
             items.append({'sku_ukr': sku, 'category': category, 'brand': brand})
         else:
