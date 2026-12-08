@@ -755,21 +755,20 @@ def get_mhl_availability_sum(mhl_df, template_brands):
     if work_df.empty:
         return 0.0
 
-    # Also filter by contract SKUs if contract_skus table has data for this category
-    # This matches the filtering in fill_zvit_worksheet MHL section
-    category_name = 'ЛІК' if is_lic else 'ДД'
-    contract_skus = get_contract_skus_for_category(category_name)
-    if contract_skus:
-        sku_col = 'SKU_UA' if 'SKU_UA' in work_df.columns else 'Назва товару'
-        # Normalize SKU column for comparison
-        sku_values = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
-        filtered_df = work_df[sku_values.isin(contract_skus)].copy()
-        if not filtered_df.empty:
-            work_df = filtered_df
-        else:
-            # Fallback: contract SKUs found but none match MHL data
-            # Use brand-only filtering to avoid empty MHL section
-            print(f"Warning: contract_skus has {len(contract_skus)} SKUs for {category_name} but none match MHL data. Falling back to brand filtering.")
+    # Contract SKUs filtering disabled - use brand-only filtering to show ALL products for category
+    # category_name = 'ЛІК' if is_lic else 'ДД'
+    # contract_skus = get_contract_skus_for_category(category_name)
+    # if contract_skus:
+    #     sku_col = 'SKU_UA' if 'SKU_UA' in work_df.columns else 'Назва товару'
+    #     # Normalize SKU column for comparison
+    #     sku_values = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
+    #     filtered_df = work_df[sku_values.isin(contract_skus)].copy()
+    #     if not filtered_df.empty:
+    #         work_df = filtered_df
+    #     else:
+    #         # Fallback: contract SKUs found but none match MHL data
+    #         # Use brand-only filtering to avoid empty MHL section
+    #         print(f"Warning: contract_skus has {len(contract_skus)} SKUs for {category_name} but none match MHL data. Falling back to brand filtering.")
 
     if work_df.empty:
         return 0.0
@@ -1054,21 +1053,21 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
         allowed_brands_lower = {b.lower() for b in allowed_brands}
         work_df = work_df[brand_values.str.lower().isin(allowed_brands_lower)].copy()
 
-        # Also filter by contract SKUs if contract_skus table has data for this category
-        contract_skus = get_contract_skus_for_category(category_name)
-        used_contract_skus = False
-        if contract_skus:
-            # Normalize SKU column for comparison
-            sku_values = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
-            filtered_df = work_df[sku_values.isin(contract_skus)].copy()
-            if not filtered_df.empty:
-                work_df = filtered_df
-                used_contract_skus = True
-            else:
-                # Fallback: contract SKUs found but none match MHL data
-                # Use brand-only filtering to avoid empty MHL section
-                print(f"Warning: contract_skus has {len(contract_skus)} SKUs for {category_name} but none match MHL data. Falling back to brand filtering.")
-                # work_df already filtered by brand above
+        # Contract SKUs filtering disabled - use brand-only filtering to show ALL products for category
+        # contract_skus = get_contract_skus_for_category(category_name)
+        # used_contract_skus = False
+        # if contract_skus:
+        #     # Normalize SKU column for comparison
+        #     sku_values = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
+        #     filtered_df = work_df[sku_values.isin(contract_skus)].copy()
+        #     if not filtered_df.empty:
+        #         work_df = filtered_df
+        #         used_contract_skus = True
+        #     else:
+        #         # Fallback: contract SKUs found but none match MHL data
+        #         # Use brand-only filtering to avoid empty MHL section
+        #         print(f"Warning: contract_skus has {len(contract_skus)} SKUs for {category_name} but none match MHL data. Falling back to brand filtering.")
+        #         # work_df already filtered by brand above
 
         if not work_df.empty:
             # Convert numeric columns, keeping track of which were originally NULL
