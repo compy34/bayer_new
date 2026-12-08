@@ -1081,9 +1081,9 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
             # Eligible: PENETRATION >= PENETRATION_TARGET
             # If PENETRATION is NULL -> treat as 0 (not eligible unless target is also 0/NULL)
             # If PENETRATION_TARGET is NULL -> treat as 0 (eligible if penetration >= 0)
-            penetration = work_df['PENETRATION'].fillna(0)
-            target = work_df['PENETRATION_TARGET'].fillna(0)
-            work_df['eligible'] = penetration >= target
+            work_df['PENETRATION'] = work_df['PENETRATION'].fillna(0)
+            work_df['PENETRATION_TARGET'] = work_df['PENETRATION_TARGET'].fillna(0)
+            work_df['eligible'] = work_df['PENETRATION'] >= work_df['PENETRATION_TARGET']
 
             work_df = work_df[work_df['eligible']].copy()
 
