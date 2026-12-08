@@ -31,3 +31,4 @@ input_for_claude/
 
 # Local config
 local_config.py
+user_settings.json

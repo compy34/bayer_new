@@ -2,18 +2,133 @@ from datetime import datetime, timedelta
 import pandas as pd
 from num2words import num2words
 from openpyxl.styles import Alignment, Border, Font, Side
-from config import (
-    DEFAULT_CONTRACT_NO,
-    DEFAULT_CONTRACT_DATE,
-    DEFAULT_TMA_CONTRACT_DATE,
-    DEFAULT_EXECUTOR_NAME,
-)
+from chain_normalizer import normalize_chain_name
 
 # Column name variants for client (user may have different column names in requisites file)
 CLIENT_COL_VARIANTS = [
     'Клиент из базы данных', 'Клиент с базы данных', 'Клиент из базы', 'Клиент с базы',
     'Замовник', 'Клиент', 'Customer', 'Покупець', 'Замовник з бази', 'Client'
 ]
+
+# Columns that may hold the chain name. The SAME order is used everywhere
+# (GUI chain combo, acts, reports) so that lookups are always consistent.
+CHAIN_COL_CANDIDATES = ['chain_name'] + CLIENT_COL_VARIANTS + ['Мережа', 'Назва']
+
+ALL_PHARMACIES = 'Усі аптеки'
+
+# Замовник у всіх актах — завжди Bayer (а не аптечна мережа з реквізитів)
+CUSTOMER_NAME = 'ТОВ «БАЙЄР»'
+
+# Used when the selected chain is not found in the requisites file:
+# empty fields to fill in manually instead of ANOTHER chain's data.
+PLACEHOLDER = '____________________'
+EMPTY_EXECUTOR_REQUISITES = [
+    PLACEHOLDER,
+    f'Юридична адреса: {PLACEHOLDER}',
+    f'Код ЄДРПОУ {PLACEHOLDER}',
+    f'IBAN {PLACEHOLDER}',
+    '_____________________ / ________ /',
+]
+
+
+def _clean_value(val):
+    """Return stripped string value or '' for None/NaN/'nan'."""
+    if val is None:
+        return ''
+    try:
+        if pd.isna(val):
+            return ''
+    except (TypeError, ValueError):
+        pass
+    s = str(val).strip()
+    return '' if s.lower() == 'nan' else s
+
+
+def _is_valid_entity(val):
+    """Check that value is a non-empty entity name, not a client identifier."""
+    s = _clean_value(val)
+    if not s:
+        return False
+    client_keywords = ['клиент', 'база', 'customer', 'client', 'покупець', 'замовник']
+    return not any(kw in s.lower() for kw in client_keywords)
+
+
+def get_chain_column(df_req):
+    """Return the requisites column that holds chain names (or None)."""
+    if df_req is None:
+        return None
+    for col in CHAIN_COL_CANDIDATES:
+        if col in df_req.columns:
+            return col
+    return None
+
+
+def find_requisites_row(df_req, selected_pharmacy):
+    """Find requisites row for the selected chain.
+
+    Returns the matching row (pandas Series) or None.
+    NEVER falls back to another chain's row.
+    """
+    if df_req is None or df_req.empty:
+        return None
+    target = normalize_chain_name(selected_pharmacy)
+    if not target or target == normalize_chain_name(ALL_PHARMACIES):
+        return None
+    col = get_chain_column(df_req)
+    if col is None:
+        return None
+    matches = df_req[df_req[col].map(normalize_chain_name) == target]
+    if matches.empty:
+        return None
+    return matches.iloc[0]
+
+
+def extract_requisites(df_req, selected_pharmacy):
+    """Extract all requisites needed for acts/reports for the selected chain.
+
+    If the chain is not found, placeholders are returned (found=False)
+    instead of data of some other chain.
+    """
+    row = find_requisites_row(df_req, selected_pharmacy)
+    info = {
+        'found': row is not None,
+        'executor': PLACEHOLDER,
+        'legal_entity': PLACEHOLDER,
+        'contract_no': PLACEHOLDER,
+        'contract_date': PLACEHOLDER,
+        'requisites_lines': list(EMPTY_EXECUTOR_REQUISITES),
+        'director': '',
+        'bam': '',
+    }
+    if row is None:
+        return info
+
+    def first_valid_entity(*cols):
+        for col in cols:
+            val = row.get(col)
+            if _is_valid_entity(val):
+                return _clean_value(val)
+        return ''
+
+    def first_value(*cols):
+        for col in cols:
+            val = _clean_value(row.get(col))
+            if val:
+                return val
+        return ''
+
+    info['executor'] = first_valid_entity('Виконавець', 'Юридическое лицо') or PLACEHOLDER
+    info['legal_entity'] = first_valid_entity('Юридическое лицо', 'Виконавець') or PLACEHOLDER
+    info['contract_no'] = first_value('№ договора') or PLACEHOLDER
+    info['contract_date'] = first_value('Дата договора') or PLACEHOLDER
+    raw_req_text = first_value('Реквизити', 'Реквізити')
+    if raw_req_text:
+        info['requisites_lines'] = [
+            line.strip() for line in raw_req_text.split('\n') if line.strip()
+        ]
+    info['director'] = first_value('Директор', 'директор')
+    info['bam'] = first_value('BAM', 'БАМ', 'bam')
+    return info
 
 
 def generate_act_sheet(
@@ -23,12 +138,10 @@ def generate_act_sheet(
         service2_sum,
         period_start,
         period_end,
-        selected_pharmacy='Усі аптеки',
+        selected_pharmacy=ALL_PHARMACIES,
         act_number='1',
-        contract_no=DEFAULT_CONTRACT_NO,
-        contract_date=DEFAULT_CONTRACT_DATE,
-        executor_name=DEFAULT_EXECUTOR_NAME,
-        is_lic=True
+        is_lic=True,
+        requisites=None,
 ):
     thin_border = Border(
         left=Side(style='thin', color='000000'),
@@ -40,102 +153,17 @@ def generate_act_sheet(
     left_alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
     right_alignment = Alignment(horizontal='right', vertical='center', wrap_text=True)
 
-    # Дефолтні реквізити на випадок, якщо файл не завантажено або колонка порожня
-    full_executor_requisites = [
-        executor_name,
-        'Юридична адреса:',
-        '69050, м. Запоріжжя',
-        'вул. Складська, буд. 6',
-        'Код ЄДРПОУ 01977334',
-        'ІПН 019773308278, св. № 200049431',
-        'Банківські реквізити:',
-        'IBAN UA633204780000026007924921260',
-        'в АБ "УКРГАЗБАНК"',
-        'МФО 320478',
-        'Ел. пошта: sales1@apteki.zp.ua',
-        'Голова правління',
-        '_____________________ / ________ /',
-    ]
+    # Реквізити ТІЛЬКИ обраної мережі. Якщо мережу не знайдено — пусті поля
+    # для ручного заповнення (а не реквізити іншої мережі).
+    req = requisites if requisites is not None else extract_requisites(df_req, selected_pharmacy)
+    executor_name = req['executor']
+    legal_entity = req['legal_entity']
+    contract_no = req['contract_no']
+    contract_date = req['contract_date']
+    full_executor_requisites = req['requisites_lines']
 
-    customer_name = 'ТОВ «БАЙЄР»'
-    legal_entity = executor_name  # default for row 3 - use executor name if no requisites
-
-    if df_req is not None and not df_req.empty:
-        matched_row = None
-        clean_selected = str(selected_pharmacy).strip()
-        target_col = None
-        for col_candidate in ['chain_name'] + CLIENT_COL_VARIANTS + ['Мережа', 'Назва']:
-            if col_candidate in df_req.columns:
-                target_col = col_candidate
-                break
-
-        if clean_selected and clean_selected != 'Усі аптеки' and target_col:
-            filtered_req = df_req[
-                df_req[target_col].astype(str).str.strip().str.lower()
-                == clean_selected.lower()
-                ]
-            if not filtered_req.empty:
-                matched_row = filtered_req.iloc[0]
-
-        if matched_row is None:
-            matched_row = df_req.iloc[0]
-
-        # Helper to validate values aren't client identifiers
-        def _is_valid_entity(val):
-            if val is None:
-                return False
-            if isinstance(val, float) and pd.isna(val):
-                return False
-            s = str(val).strip()
-            if not s:
-                return False
-            s_lower = s.lower()
-            client_keywords = ['клиент', 'база', 'customer', 'client', 'покупець', 'замовник']
-            if any(kw in s_lower for kw in client_keywords):
-                return False
-            return True
-
-        # Виконавець — ЗАВЖДИ беремо з реквізитів (колонка 'Виконавець' або 'Юридическое лицо')
-        executor_val = matched_row.get('Виконавець')
-        if not _is_valid_entity(executor_val):
-            executor_val = matched_row.get('Юридическое лицо')
-        if not _is_valid_entity(executor_val):
-            executor_val = executor_name  # DEFAULT_EXECUTOR_NAME
-        executor_name = str(executor_val)
-
-        # Юридическое лицо — для використання в рядку "між ТОВ "БАЙЄР" та ..."
-        # ONLY use 'Юридическое лицо' column for legal entity
-        # If not available or invalid, fall back to executor from requisites (Виконавець/Юридическое лицо)
-        # Final safety: if legal_entity still looks like client identifier, use safe default
-        legal_entity_val = matched_row.get('Юридическое лицо')
-        if not _is_valid_entity(legal_entity_val):
-            # Fallback to executor from requisites file (not user selection)
-            fallback_executor = matched_row.get('Виконавець')
-            if not _is_valid_entity(fallback_executor):
-                fallback_executor = matched_row.get('Юридическое лицо')
-            if _is_valid_entity(fallback_executor):
-                legal_entity_val = fallback_executor
-            else:
-                legal_entity_val = executor_name
-        # Final safety check
-        if not _is_valid_entity(legal_entity_val):
-            legal_entity_val = clean_selected if clean_selected and clean_selected != 'Усі аптеки' else DEFAULT_EXECUTOR_NAME
-        legal_entity = str(legal_entity_val)
-        # Замовник — пробуємо різні варіанти назв колонки
-        customer_name = customer_name  # default
-        for col in CLIENT_COL_VARIANTS:
-            if col in matched_row.index and pd.notna(matched_row[col]) and str(matched_row[col]).strip():
-                customer_name = str(matched_row[col]).strip()
-                break
-        contract_no = str(matched_row.get('№ договора', contract_no))
-        contract_date = str(matched_row.get('Дата договора', contract_date))
-
-        # БЕРЕМО ГОТОВІ РЕКВІЗИТИ З КОЛОНКИ ФАЙЛУ (для Виконавця)
-        raw_req_text = str(matched_row.get('Реквизити', ''))
-        if raw_req_text and raw_req_text.lower() != 'nan':
-            full_executor_requisites = [
-                line.strip() for line in raw_req_text.split('\n') if line.strip()
-            ]
+    # Замовник — завжди Bayer
+    customer_name = CUSTOMER_NAME
 
     # Act type for header
     act_type = "ЛІК" if is_lic else "ДД"
@@ -376,12 +404,10 @@ def generate_tma_act_sheet(
         tma_subtotal_no_vat,  # "Всього без ПДВ" from TMA sheet (services + auth)
         period_start,
         period_end,
-        selected_pharmacy='Усі аптеки',
+        selected_pharmacy=ALL_PHARMACIES,
         act_number='1',
-        contract_no=DEFAULT_CONTRACT_NO,
-        contract_date=DEFAULT_TMA_CONTRACT_DATE,
-        executor_name=DEFAULT_EXECUTOR_NAME,
-        is_lic=True
+        is_lic=True,
+        requisites=None,
 ):
     """Generate АКТ_ТМА sheet for ЛИК or ДД category."""
     thin_border = Border(
@@ -400,100 +426,13 @@ def generate_tma_act_sheet(
     # Category label
     act_type = "ЛІК" if is_lic else "ДД"
 
-    # Default requisites
-    full_executor_requisites = [
-        executor_name,
-        'Юридична адреса:',
-        '69050, м. Запоріжжя',
-        'вул. Складська, буд. 6',
-        'Код ЄДРПОУ 01977334',
-        'ІПН 019773308278, св. № 200049431',
-        'Банківські реквізити:',
-        'IBAN UA633204780000026007924921260',
-        'в АБ "УКРГАЗБАНК"',
-        'МФО 320478',
-        'Ел. пошта: sales1@apteki.zp.ua',
-        'Голова правління',
-        '_____________________ / ________ /',
-    ]
-
-    customer_name = 'ТОВ «БАЙЄР»'
-
-    # Helper to validate values aren't client identifiers
-    def _is_valid_entity(val):
-        if val is None:
-            return False
-        if isinstance(val, float) and pd.isna(val):
-            return False
-        s = str(val).strip()
-        if not s:
-            return False
-        s_lower = s.lower()
-        client_keywords = ['клиент', 'база', 'customer', 'client', 'покупець', 'замовник']
-        if any(kw in s_lower for kw in client_keywords):
-            return False
-        return True
-
-    # Extract data from requisites
-    clean_selected = str(selected_pharmacy).strip()
-    matched_row = None
-    if df_req is not None and not df_req.empty:
-        target_col = None
-        for col_candidate in ['chain_name'] + CLIENT_COL_VARIANTS + ['Мережа', 'Назва']:
-            if col_candidate in df_req.columns:
-                target_col = col_candidate
-                break
-
-        if clean_selected and clean_selected != 'Усі аптеки' and target_col:
-            filtered_req = df_req[
-                df_req[target_col].astype(str).str.strip().str.lower()
-                == clean_selected.lower()
-            ]
-            if not filtered_req.empty:
-                matched_row = filtered_req.iloc[0]
-
-        if matched_row is None:
-            matched_row = df_req.iloc[0]
-
-        # Виконавець — ЗАВЖДИ беремо з реквізитів (колонка 'Виконавець' або 'Юридическое лицо')
-        executor_val = matched_row.get('Виконавець')
-        if not _is_valid_entity(executor_val):
-            executor_val = matched_row.get('Юридическое лицо')
-        if not _is_valid_entity(executor_val):
-            executor_val = executor_name  # DEFAULT_EXECUTOR_NAME
-        executor_name = str(executor_val)
-        # Замовник — пробуємо різні варіанти назв колонки
-        for col in CLIENT_COL_VARIANTS:
-            if col in matched_row.index and pd.notna(matched_row[col]) and str(matched_row[col]).strip():
-                customer_name = str(matched_row[col]).strip()
-                break
-        contract_no = str(matched_row.get('№ договора', contract_no))
-        contract_date = str(matched_row.get('Дата договора', contract_date))
-
-        # Реквізити виконавця
-        raw_req_text = str(matched_row.get('Реквизити', ''))
-        if raw_req_text and raw_req_text.lower() != 'nan':
-            full_executor_requisites = [
-                line.strip() for line in raw_req_text.split('\n') if line.strip()
-            ]
-
-    # Legal entity for "між ТОВ «БАЙЄР» та {юридическое лицо}" - use 'Юридическое лицо' from requisites
-    if df_req is not None and not df_req.empty:
-        legal_entity_val = matched_row.get('Юридическое лицо')
-        if not _is_valid_entity(legal_entity_val):
-            # Fallback to executor from requisites file (not user selection)
-            fallback_executor = matched_row.get('Виконавець')
-            if not _is_valid_entity(fallback_executor):
-                fallback_executor = matched_row.get('Юридическое лицо')
-            if _is_valid_entity(fallback_executor):
-                legal_entity_val = fallback_executor
-            else:
-                legal_entity_val = executor_name
-    else:
-        legal_entity_val = None
-    if not _is_valid_entity(legal_entity_val):
-        legal_entity_val = clean_selected if clean_selected and clean_selected != 'Усі аптеки' else DEFAULT_EXECUTOR_NAME
-    network_name = str(legal_entity_val)
+    # Реквізити ТІЛЬКИ обраної мережі (без підстановки чужих реквізитів)
+    req = requisites if requisites is not None else extract_requisites(df_req, selected_pharmacy)
+    executor_name = req['executor']
+    network_name = req['legal_entity']
+    contract_no = req['contract_no']
+    contract_date = req['contract_date']
+    full_executor_requisites = req['requisites_lines']
 
     # Period formatting (same as other sheets)
     month_names = [
