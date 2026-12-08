@@ -1,15 +1,10 @@
 import pyodbc
 import pandas as pd
-from pandas.errors import DatabaseError as PandasDatabaseError
 from pathlib import Path
 
 from config import DB_CONNECTION_STRING
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-# pd.read_sql wraps query errors into pandas.errors.DatabaseError (not pyodbc.Error),
-# so both must be caught.
-DB_ERRORS = (pyodbc.Error, PandasDatabaseError)
 
 
 class DataLoadError(Exception):
@@ -38,7 +33,7 @@ def create_contract_skus_table():
             CREATE TABLE contract_skus (
                 id INT IDENTITY(1,1) PRIMARY KEY,
                 sku_ukr NVARCHAR(255) NOT NULL,
-                category NVARCHAR(10) NOT NULL CHECK (category IN (N'ЛІК', N'ДД')),
+                category NVARCHAR(10) NOT NULL CHECK (category IN ('ЛІК', 'ДД')),
                 brand NVARCHAR(255),
                 created_at DATETIME DEFAULT GETDATE(),
                 updated_at DATETIME DEFAULT GETDATE()
@@ -101,7 +96,7 @@ def get_pharmacy_data(period_start, period_end, chain_name=None):
         df = pd.read_sql(query, connection, params=params)
         return df
 
-    except DB_ERRORS as e:
+    except pyodbc.Error as e:
         raise DataLoadError(f'Помилка завантаження даних аптек (Merch): {e}') from e
 
     finally:
@@ -160,7 +155,7 @@ def get_mhl_data(period_start, period_end, chain_name=None):
         df = pd.read_sql(query, connection, params=params)
         return df
 
-    except DB_ERRORS as e:
+    except pyodbc.Error as e:
         raise DataLoadError(f'Помилка завантаження MHL даних: {e}') from e
 
     finally:
@@ -203,7 +198,7 @@ def get_tma_offtake_data(period_start, period_end, chain_name=None):
         df = pd.read_sql(query, connection, params=params)
         return df
 
-    except DB_ERRORS as e:
+    except pyodbc.Error as e:
         raise DataLoadError(f'Помилка завантаження TMA offtake даних: {e}') from e
 
     finally:
@@ -212,11 +207,7 @@ def get_tma_offtake_data(period_start, period_end, chain_name=None):
 
 
 def get_requisites_data():
-    for filename in ('rekvizity.xlsx', 'requzity.xlsx'):
-        candidate = PROJECT_ROOT / filename
-        if candidate.exists():
-            return load_requisites_file(candidate)
-    return load_requisites_file(PROJECT_ROOT / 'requzity.xlsx')
+    return load_requisites_file(PROJECT_ROOT / 'rekvizity.xlsx')
 
 
 def load_requisites_file(filename):
@@ -296,7 +287,7 @@ def get_all_active_skus(period_start=None, period_end=None):
         df = df[(df['SKU_UA'] != '') & (df['BRAND'] != '')]
         return df.drop_duplicates().sort_values(['BRAND', 'SKU_UA']).reset_index(drop=True)
 
-    except DB_ERRORS as e:
+    except pyodbc.Error as e:
         raise DataLoadError(f'Помилка завантаження списку продуктів: {e}') from e
 
     finally:
@@ -349,7 +340,7 @@ def save_contract_skus(skus_data):
         conn.commit()
         return saved, None
 
-    except DB_ERRORS as e:
+    except pyodbc.Error as e:
         error_msg = f'Помилка збереження в БД: {e}'
         print(error_msg)
         return 0, error_msg
@@ -374,7 +365,7 @@ def load_contract_skus():
         """
         df = pd.read_sql(query, conn)
         return df
-    except DB_ERRORS as e:
+    except pyodbc.Error as e:
         print(f'Помилка завантаження contract_skus: {e}')
         return pd.DataFrame(columns=['sku_ukr', 'category', 'brand'])
     finally:
@@ -391,7 +382,7 @@ def delete_contract_sku(sku_ukr):
         cursor.execute("DELETE FROM contract_skus WHERE sku_ukr = ?", sku_ukr)
         conn.commit()
         return cursor.rowcount > 0
-    except DB_ERRORS as e:
+    except pyodbc.Error as e:
         print(f'Помилка видалення: {e}')
         return False
     finally:

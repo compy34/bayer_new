@@ -1,112 +1,26 @@
-import json
 import pandas as pd
 from datetime import datetime, timedelta
 from pathlib import Path
 import threading
 from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils import get_column_letter
-from act_generator import generate_act_sheet, generate_tma_act_sheet, extract_requisites
-import config as _config
+from act_generator import generate_act_sheet, generate_tma_act_sheet
 from config import (
     SERVICE_PRICES,
     DB_BRAND_TO_TEMPLATE,
     LIK_BRANDS_TEMPLATE,
     DD_BRANDS_TEMPLATE,
+    DEFAULT_CONTRACT_NO,
+    DEFAULT_CONTRACT_DATE,
+    DEFAULT_TMA_CONTRACT_DATE,
+    DEFAULT_EXECUTOR_NAME,
+    MHL_REWARD_MULTIPLIER,
+    MHL_REWARD_TEXT_TEMPLATE,
     TMA_ACTION_PERCENT_FILE,
     MHL_ACTION_PERCENT_FILE,
     LA_PRICE_FILE,
 )
-from chain_normalizer import normalize_chain_name
-
-
-# ============================================================
-# USER SETTINGS (persisted between application runs)
-# ============================================================
-# user_settings.json stores values changed in the GUI:
-#   mhl_reward_multiplier, mhl_reward_text_template,
-#   la_price_file, tma_action_percent_file, mhl_action_percent_file,
-#   la_price_overrides {brand: price}, la_price_removed [brand, ...]
-
-USER_SETTINGS_FILE = Path(__file__).resolve().parent / 'user_settings.json'
-_user_settings_lock = threading.Lock()
-
-# Original values from config.py (before user settings are applied) — for "reset to defaults"
-CONFIG_DEFAULTS = {
-    'mhl_reward_multiplier': _config.MHL_REWARD_MULTIPLIER,
-    'mhl_reward_text_template': _config.MHL_REWARD_TEXT_TEMPLATE,
-}
-
-
-def load_user_settings():
-    """Load persisted user settings (dict). Returns {} if file is missing/broken."""
-    if not USER_SETTINGS_FILE.exists():
-        return {}
-    try:
-        with open(USER_SETTINGS_FILE, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception as e:
-        print(f"Error loading user settings: {e}")
-        return {}
-
-
-def save_user_settings(updates):
-    """Merge `updates` into user_settings.json. Returns True on success."""
-    with _user_settings_lock:
-        data = load_user_settings()
-        data.update(updates)
-        try:
-            with open(USER_SETTINGS_FILE, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            return True
-        except Exception as e:
-            print(f"Error saving user settings: {e}")
-            return False
-
-
-def validate_reward_text_template(template):
-    """Return error message if template can't be formatted, otherwise None."""
-    try:
-        str(template).format(contract_no='1', contract_date='01 січня 2026 року')
-        return None
-    except (KeyError, IndexError, ValueError) as e:
-        return (f'Невірний шаблон тексту: {e}. Доступні лише {{contract_no}} та {{contract_date}}; '
-                f'фігурні дужки як текст пишіть подвійними: {{{{ }}}}')
-
-
-def parse_reward_multiplier(value):
-    """Parse MHL reward multiplier (0..1, e.g. 0.1 = 10%). Raises ValueError."""
-    multiplier = float(str(value).replace(',', '.').strip())
-    if not 0 <= multiplier <= 1:
-        raise ValueError('Множник має бути від 0 до 1 (наприклад, 0.1 = 10%)')
-    return multiplier
-
-
-def set_mhl_reward_settings(multiplier, text_template):
-    """Validate, apply and persist MHL reward multiplier and text template.
-
-    Raises ValueError with a user-friendly message on invalid input.
-    Returns True if settings were saved to disk.
-    """
-    multiplier = parse_reward_multiplier(multiplier)
-    error = validate_reward_text_template(text_template)
-    if error:
-        raise ValueError(error)
-    _config.MHL_REWARD_MULTIPLIER = multiplier
-    _config.MHL_REWARD_TEXT_TEMPLATE = str(text_template)
-    return save_user_settings({
-        'mhl_reward_multiplier': multiplier,
-        'mhl_reward_text_template': str(text_template),
-    })
-
-
-def get_settings_file_paths():
-    """Current file paths used for LA_Price / TMA % / MHL % (as strings)."""
-    return {
-        'la_price_file': str(LA_PRICE_FILE),
-        'tma_action_percent_file': str(TMA_ACTION_PERCENT_FILE),
-        'mhl_action_percent_file': str(MHL_ACTION_PERCENT_FILE),
-    }
+from chain_normalizer import normalize_chain_name, find_matching_chain
 
 
 def format_date_ukrainian(date_str):
@@ -321,14 +235,6 @@ def load_penetration_targets():
         return _penetration_target_cache
 
 
-def reload_penetration_targets():
-    """Drop cache and re-read penetration_targets.json from disk."""
-    global _penetration_target_cache
-    with _penetration_target_lock:
-        _penetration_target_cache = None
-    return load_penetration_targets()
-
-
 def _save_penetration_targets(targets):
     """Thread-safe save of penetration targets to JSON."""
     with _penetration_target_lock:
@@ -478,20 +384,12 @@ def get_mhl_action_percent(sku_ukr):
     return _mhl_action_percent_cache.get(normalized, 0.0)
 
 
-def reload_mhl_action_percents():
-    """Drop cache and re-read the MHL action percent file from disk."""
-    global _mhl_action_percent_cache
-    _mhl_action_percent_cache = None
-    return load_mhl_action_percents()
-
-
-def set_mhl_action_percent_file(filepath, persist=True):
-    """Update the MHL action percent file path, reload and (optionally) persist it."""
-    global MHL_ACTION_PERCENT_FILE
+def set_mhl_action_percent_file(filepath):
+    """Update the MHL action percent file path and reload."""
+    global MHL_ACTION_PERCENT_FILE, _mhl_action_percent_cache
     MHL_ACTION_PERCENT_FILE = Path(filepath)
-    if persist:
-        save_user_settings({'mhl_action_percent_file': str(MHL_ACTION_PERCENT_FILE)})
-    return reload_mhl_action_percents()
+    _mhl_action_percent_cache = None  # Force reload
+    return load_mhl_action_percents()
 
 
 # ============================================================
@@ -536,7 +434,7 @@ def load_tma_action_percents(filepath=None):
                 col_lower = col.strip().lower()
                 if 'назва мереж' in col_lower or 'chain' in col_lower:
                     col_map['chain'] = col
-                elif 'скю' in col_lower or 'ску' in col_lower or 'sku' in col_lower:
+                elif 'назва ску' in col_lower or 'sku' in col_lower:
                     col_map['sku'] = col
                 elif 'початок промо' in col_lower or 'promo start' in col_lower or 'start' in col_lower:
                     col_map['promo_start'] = col
@@ -573,13 +471,8 @@ def load_tma_action_percents(filepath=None):
                     start_date = _parse_date_flexible(promo_start)
                     end_date = _parse_date_flexible(promo_end)
 
-                    if start_date is None or end_date is None:
-                        print(f"Warning: TMA file row skipped — cannot parse promo dates "
-                              f"(start='{promo_start}', end='{promo_end}') for SKU '{sku}', chain '{chain}'")
-                        continue
-
                     records.append({
-                        'chain': normalize_chain_name(chain),
+                        'chain': chain.casefold(),
                         'sku': sku.casefold(),
                         'promo_start': start_date,
                         'promo_end': end_date,
@@ -597,49 +490,15 @@ def load_tma_action_percents(filepath=None):
             return _tma_action_percent_cache
 
 
-def _parse_date_flexible(value):
-    """Parse a date from Excel/string values.
-
-    Supports:
-      - datetime / date / pandas Timestamp objects;
-      - strings produced by pandas when reading Excel with dtype=str
-        (e.g. '2026-03-01 00:00:00');
-      - DD.MM.YYYY, YYYY-MM-DD, DD/MM/YYYY, DD.MM.YY, YYYY/MM/DD (optionally with time);
-      - Excel serial numbers (e.g. '46082').
-    Returns datetime.date or None.
-    """
-    from datetime import date as _date
-
-    if value is None:
+def _parse_date_flexible(date_str):
+    """Parse date from various formats: DD.MM.YYYY, YYYY-MM-DD, DD/MM/YYYY, etc."""
+    if not date_str:
         return None
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, _date):
-        return value
-    try:
-        if pd.isna(value):
-            return None
-    except (TypeError, ValueError):
-        pass
-
-    s = str(value).strip()
-    if not s or s.lower() in ('nan', 'nat', 'none'):
-        return None
-
-    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d', '%d.%m.%Y', '%d.%m.%Y %H:%M:%S',
-                '%d/%m/%Y', '%d.%m.%y', '%Y/%m/%d', '%Y-%m-%dT%H:%M:%S'):
+    for fmt in ('%d.%m.%Y', '%Y-%m-%d', '%d/%m/%Y', '%d.%m.%y', '%Y/%m/%d'):
         try:
-            return datetime.strptime(s, fmt).date()
+            return datetime.strptime(date_str.strip(), fmt).date()
         except ValueError:
             continue
-
-    # Excel serial date number (days since 1899-12-30)
-    try:
-        serial = float(s.replace(',', '.'))
-        if 20000 < serial < 80000:
-            return (datetime(1899, 12, 30) + timedelta(days=serial)).date()
-    except ValueError:
-        pass
     return None
 
 
@@ -660,44 +519,36 @@ def get_tma_action_percent(sku_ukr, period_start=None, period_end=None, chain_na
         return 0.0
 
     normalized_sku = str(sku_ukr).strip().casefold()
-    normalized_chain = normalize_chain_name(chain_name) if chain_name else None
+    normalized_chain = chain_normalizer.normalize_chain_name(chain_name).casefold() if chain_name else None
 
     # Parse period dates
-    period_start = _parse_date_flexible(period_start)
-    period_end = _parse_date_flexible(period_end)
+    if isinstance(period_start, str):
+        period_start = _parse_date_flexible(period_start)
+    if isinstance(period_end, str):
+        period_end = _parse_date_flexible(period_end)
 
-    # Find matching record: same SKU, chain matches (or no chain filter), promo overlaps with period.
-    # Records without valid promo dates are rejected at load time.
+    # Find matching record: same SKU, chain matches (or no chain filter), promo overlaps with period
     for rec in _tma_action_percent_cache:
         if rec['sku'] != normalized_sku:
             continue
         if normalized_chain and rec['chain'] != normalized_chain:
             continue
         # Check promo period overlaps with report period
-        if period_start and rec['promo_end'] < period_start:
+        if period_start and rec['promo_end'] and rec['promo_end'] < period_start:
             continue
-        if period_end and rec['promo_start'] > period_end:
+        if period_end and rec['promo_start'] and rec['promo_start'] > period_end:
             continue
         return rec['discount_pct']
 
     return 0.0
 
 
-def reload_tma_action_percents():
-    """Drop cache and re-read the TMA action percent file from disk."""
-    global _tma_action_percent_cache
-    with _tma_action_percent_lock:
-        _tma_action_percent_cache = None
-    return load_tma_action_percents()
-
-
-def set_tma_action_percent_file(filepath, persist=True):
-    """Update the TMA action percent file path, reload and (optionally) persist it."""
-    global TMA_ACTION_PERCENT_FILE
+def set_tma_action_percent_file(filepath):
+    """Update the TMA action percent file path and reload."""
+    global TMA_ACTION_PERCENT_FILE, _tma_action_percent_cache
     TMA_ACTION_PERCENT_FILE = Path(filepath)
-    if persist:
-        save_user_settings({'tma_action_percent_file': str(TMA_ACTION_PERCENT_FILE)})
-    return reload_tma_action_percents()
+    _tma_action_percent_cache = None  # Force reload
+    return load_tma_action_percents()
 
 
 # ============================================================
@@ -723,25 +574,12 @@ def load_la_price(filepath=None):
     if _la_price_cache is not None:
         return _la_price_cache
 
-    _la_price_cache = _read_la_price_file(Path(filepath) if filepath else LA_PRICE_FILE)
+    file_to_load = Path(filepath) if filepath else LA_PRICE_FILE
 
-    # Apply persisted manual edits from GUI (user_settings.json)
-    settings = load_user_settings()
-    for brand in settings.get('la_price_removed', []):
-        _la_price_cache.pop(brand, None)
-    for brand, price in settings.get('la_price_overrides', {}).items():
-        try:
-            _la_price_cache[brand] = float(price)
-        except (TypeError, ValueError):
-            continue
-    return _la_price_cache
-
-
-def _read_la_price_file(file_to_load):
-    """Read brand -> price mapping from LA_Price Excel file (or config defaults)."""
     if not file_to_load.exists():
         # Return default prices from config
-        return SERVICE_PRICES.copy()
+        _la_price_cache = SERVICE_PRICES.copy()
+        return _la_price_cache
 
     try:
         # Try to read "LA_Price" sheet first, then first sheet
@@ -771,28 +609,29 @@ def _read_la_price_file(file_to_load):
 
         if not brand_col or not price_col:
             print(f"Warning: Required columns not found in LA_Price file. Columns: {list(df.columns)}")
-            return SERVICE_PRICES.copy()
+            _la_price_cache = SERVICE_PRICES.copy()
+            return _la_price_cache
 
-        # Build mapping: Brand -> price (empty cells / 'nan' are skipped)
-        prices = {}
+        # Build mapping: Brand -> price
+        _la_price_cache = {}
         for _, row in df.iterrows():
             brand = str(row.get(brand_col, '')).strip()
             price_str = str(row.get(price_col, '')).strip()
 
-            if brand and brand.lower() != 'nan' and price_str and price_str.lower() != 'nan':
+            if brand and price_str:
                 try:
                     price_clean = price_str.replace(',', '.').replace(' ', '').strip()
                     price_val = float(price_clean)
-                    if price_val == price_val:  # skip NaN
-                        prices[brand] = price_val
+                    _la_price_cache[brand] = price_val
                 except ValueError:
                     continue
 
-        return prices
+        return _la_price_cache
 
     except Exception as e:
         print(f"Error loading LA_Price: {e}")
-        return SERVICE_PRICES.copy()
+        _la_price_cache = SERVICE_PRICES.copy()
+        return _la_price_cache
 
 
 def get_la_price(brand):
@@ -813,54 +652,20 @@ def get_all_la_prices():
     return _la_price_cache.copy()
 
 
-def reload_la_price():
-    """Drop cache and re-read LA_Price file from disk (+ persisted manual edits)."""
-    global _la_price_cache
-    with _la_price_lock:
-        _la_price_cache = None
+def set_la_price_file(filepath):
+    """Update the LA_Price file path and reload."""
+    global LA_PRICE_FILE, _la_price_cache
+    LA_PRICE_FILE = Path(filepath)
+    _la_price_cache = None  # Force reload
     return load_la_price()
 
 
-def set_la_price_file(filepath, persist=True):
-    """Update the LA_Price file path, reload and (optionally) persist it."""
-    global LA_PRICE_FILE
-    LA_PRICE_FILE = Path(filepath)
-    if persist:
-        save_user_settings({'la_price_file': str(LA_PRICE_FILE)})
-    return reload_la_price()
-
-
 def set_la_price(brand, price):
-    """Set/update a service price and persist it in user_settings.json.
-
-    Manual edits are applied on top of the LA_Price file on every load.
-    Returns True if saved to disk.
+    """Set/update a service price in memory (not persisted to file).
+    For persistence, edit the Excel file directly and reload.
     """
-    brand = str(brand).strip()
-    price = float(price)
     load_la_price()
-    _la_price_cache[brand] = price
-    settings = load_user_settings()
-    overrides = dict(settings.get('la_price_overrides', {}))
-    overrides[brand] = price
-    removed = [b for b in settings.get('la_price_removed', []) if b != brand]
-    return save_user_settings({'la_price_overrides': overrides, 'la_price_removed': removed})
-
-
-def remove_la_price(brand):
-    """Remove a service price and persist the removal. Returns True if removed."""
-    load_la_price()
-    if not _la_price_cache or brand not in _la_price_cache:
-        return False
-    del _la_price_cache[brand]
-    settings = load_user_settings()
-    overrides = dict(settings.get('la_price_overrides', {}))
-    overrides.pop(brand, None)
-    removed = list(settings.get('la_price_removed', []))
-    if brand not in removed:
-        removed.append(brand)
-    save_user_settings({'la_price_overrides': overrides, 'la_price_removed': removed})
-    return True
+    _la_price_cache[brand] = float(price)
 
 
 # ============================================================
@@ -916,99 +721,77 @@ def build_pivot_for_report(df, template_brands):
     return pivot_df
 
 
-MHL_NUMERIC_COLUMNS = ['PENETRATION', 'PRICE_CP', 'SUPPLY', 'PENETRATION_TARGET']
-
-
-def get_mhl_eligible_rows(mhl_df, template_brands, contract_skus=None):
-    """SINGLE source of truth for MHL (Service 2) calculation.
-
-    Used both for the act amount and for the report (додаток) table, so that
-    they always match.
-
-    Steps:
-      1. filter by category brands (ЛІК/ДД, case-insensitive);
-      2. filter by contract SKUs (if contract_skus table has data for category);
-      3. apply local penetration target overrides (penetration_targets.json);
-      4. keep only rows where PENETRATION >= effective target;
-      5. NaN-safe numeric values (PENETRATION/PRICE_CP/SUPPLY NULL -> 0).
-
-    Args:
-        contract_skus: optional pre-loaded set of contract SKUs (casefolded).
-            If None, it is loaded from DB.
-
-    Returns DataFrame with column 'Сума закупленого' (SUPPLY * PRICE_CP),
-    or an empty DataFrame.
+def get_mhl_availability_sum(mhl_df, template_brands):
+    """Calculate MHL availability service sum (Service 2) from MHL data.
+    This corresponds to the 'наявність' service - sum of purchased goods where penetration >= target.
+    Local penetration target overrides are applied from penetration_targets.json.
+    Also filters by contract_skus table (same as report MHL section) for consistency.
     """
     if mhl_df is None or mhl_df.empty:
-        return pd.DataFrame()
+        return 0.0
 
     work_df = mhl_df.copy()
 
+    # Filter MHL data by brand using dynamic classification
     is_lic = template_brands == LIK_BRANDS_TEMPLATE
     allowed_brands = get_mhl_lik_brands() if is_lic else get_mhl_dd_brands()
+    # BRAND column in MHL data contains database brand names
     brand_col = 'BRAND' if 'BRAND' in work_df.columns else 'brand'
-    sku_col = 'SKU_UA' if 'SKU_UA' in work_df.columns else 'Назва товару'
-
-    # 1. Category brands (case-insensitive, trimmed)
+    # Case-insensitive matching with whitespace handling
     brand_values = work_df[brand_col].fillna('').astype(str).str.strip()
     allowed_brands_lower = {b.lower() for b in allowed_brands}
     work_df = work_df[brand_values.str.lower().isin(allowed_brands_lower)].copy()
-    if work_df.empty:
-        return work_df
 
-    # 2. Contract SKUs
+    if work_df.empty:
+        return 0.0
+
+    # Also filter by contract SKUs if contract_skus table has data for this category
+    # This matches the filtering in fill_zvit_worksheet MHL section
     category_name = 'ЛІК' if is_lic else 'ДД'
-    if contract_skus is None:
-        contract_skus = get_contract_skus_for_category(category_name)
+    contract_skus = get_contract_skus_for_category(category_name)
     if contract_skus:
+        sku_col = 'SKU_UA' if 'SKU_UA' in work_df.columns else 'Назва товару'
+        # Normalize SKU column for comparison
         sku_values = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
         filtered_df = work_df[sku_values.isin(contract_skus)].copy()
         if not filtered_df.empty:
             work_df = filtered_df
         else:
-            # Fallback: contract SKUs found but none match MHL data -> brand-only filtering
-            print(f"Warning: contract_skus has {len(contract_skus)} SKUs for {category_name} "
-                  f"but none match MHL data. Falling back to brand filtering.")
+            # Fallback: contract SKUs found but none match MHL data
+            # Use brand-only filtering to avoid empty MHL section
+            print(f"Warning: contract_skus has {len(contract_skus)} SKUs for {category_name} but none match MHL data. Falling back to brand filtering.")
 
-    # 3. Numeric columns
-    for column in MHL_NUMERIC_COLUMNS:
-        if column in work_df.columns:
-            work_df[column] = pd.to_numeric(work_df[column], errors='coerce')
-        else:
-            work_df[column] = float('nan')
+    if work_df.empty:
+        return 0.0
 
-    # Local penetration target overrides
+    # Convert numeric columns
+    for column in ['PENETRATION', 'PRICE_CP', 'SUPPLY', 'PENETRATION_TARGET']:
+        work_df[column] = pd.to_numeric(work_df[column], errors='coerce')
+
+    # Apply local penetration target overrides
     local_targets = load_penetration_targets()
     if local_targets:
-        sku_normalized = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
-        local_target = pd.to_numeric(sku_normalized.map(local_targets), errors='coerce')
-        work_df['effective_target'] = local_target.combine_first(work_df['PENETRATION_TARGET'])
+        # Create a mapping from normalized SKU_UA to local target
+        sku_col = 'SKU_UA' if 'SKU_UA' in work_df.columns else 'Назва товару'
+        work_df['sku_normalized'] = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
+        work_df['local_target'] = work_df['sku_normalized'].map(local_targets)
+        # Use local target where available, otherwise fall back to database PENETRATION_TARGET
+        work_df['effective_target'] = work_df['local_target'].combine_first(work_df['PENETRATION_TARGET'])
     else:
         work_df['effective_target'] = work_df['PENETRATION_TARGET']
 
-    # 4. Eligible: PENETRATION >= effective target (NULL -> 0)
+    # Calculate sum of purchased goods
+    work_df['Сума закупленого'] = work_df['SUPPLY'] * work_df['PRICE_CP']
+
+    # Eligible: PENETRATION >= effective_target
+    # If PENETRATION is NULL -> treat as 0
+    # If effective_target is NULL -> treat as 0
     penetration = work_df['PENETRATION'].fillna(0)
     target = work_df['effective_target'].fillna(0)
-    work_df = work_df[penetration >= target].copy()
-    if work_df.empty:
-        return work_df
+    work_df['eligible'] = penetration >= target
 
-    # 5. NaN-safe values for calculation and display
-    for column in ['PENETRATION', 'PRICE_CP', 'SUPPLY']:
-        work_df[column] = work_df[column].fillna(0)
-    work_df['Сума закупленого'] = work_df['SUPPLY'] * work_df['PRICE_CP']
-    return work_df
-
-
-def get_mhl_availability_sum(mhl_df, template_brands, contract_skus=None):
-    """Calculate MHL availability service sum (Service 2) from MHL data.
-    This corresponds to the 'наявність' service - sum of purchased goods where penetration >= target.
-    Uses get_mhl_eligible_rows() — the same logic as the report table.
-    """
-    eligible = get_mhl_eligible_rows(mhl_df, template_brands, contract_skus)
-    if eligible is None or eligible.empty:
-        return 0.0
-    return round(float(eligible['Сума закупленого'].sum()), 2)
+    total = work_df.loc[work_df['eligible'], 'Сума закупленого'].sum()
+    return round(total, 2)
 
 
 # ============================================================
@@ -1245,36 +1028,77 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
     ws.row_dimensions[mhl_header_row].height = 30
 
     # Filter and prepare MHL data for this category
-    # Same calculation as the act amount (get_mhl_availability_sum) — single source of truth
     mhl_data_rows = []
-    work_df = get_mhl_eligible_rows(mhl_df, template_brands)
-    if work_df is not None and not work_df.empty:
-        # Group by product for display (sort by date so that 'last' is really the latest)
-        if 'DATE' in work_df.columns:
-            work_df = work_df.sort_values('DATE', kind='stable')
-        group_cols = ['DRUG_ID', 'SKU_UA', 'BRAND']
-        agg_dict = {
-            'PENETRATION': 'last',
-            'PRICE_CP': 'last',
-            'SUPPLY': 'sum',
-            'Сума закупленого': 'sum',
-        }
-        if all(c in work_df.columns for c in group_cols):
-            work_df = work_df.groupby(group_cols, dropna=False).agg(agg_dict).reset_index()
+    if mhl_df is not None and not mhl_df.empty:
+        work_df = mhl_df.copy()
 
-        def _num(value):
-            return 0.0 if value is None or pd.isna(value) else float(value)
+        is_lic_category = template_brands == LIK_BRANDS_TEMPLATE
+        category_name = 'ЛІК' if is_lic_category else 'ДД'
+        allowed_brands = get_mhl_lik_brands() if is_lic_category else get_mhl_dd_brands()
+        brand_col = 'BRAND' if 'BRAND' in work_df.columns else 'brand'
+        sku_col = 'SKU_UA' if 'SKU_UA' in work_df.columns else 'Назва товару'
 
-        for _, row in work_df.iterrows():
-            sku_value = row.get('SKU_UA', '')
-            mhl_data_rows.append({
-                'Назва товару': '' if pd.isna(sku_value) else sku_value,
-                'Бренд': row.get('BRAND', ''),
-                'PENETRATION': _num(row.get('PENETRATION', 0)),
-                'PRICE_CP': _num(row.get('PRICE_CP', 0)),
-                'SUPPLY': _num(row.get('SUPPLY', 0)),
-                'Сума закупленого': _num(row.get('Сума закупленого', 0)),
-            })
+        # Case-insensitive matching with whitespace handling
+        # Normalize both MHL brands and allowed brands to lowercase for comparison
+        brand_values = work_df[brand_col].fillna('').astype(str).str.strip()
+        allowed_brands_lower = {b.lower() for b in allowed_brands}
+        work_df = work_df[brand_values.str.lower().isin(allowed_brands_lower)].copy()
+
+        # Also filter by contract SKUs if contract_skus table has data for this category
+        contract_skus = get_contract_skus_for_category(category_name)
+        used_contract_skus = False
+        if contract_skus:
+            # Normalize SKU column for comparison
+            sku_values = work_df[sku_col].fillna('').astype(str).str.strip().str.casefold()
+            filtered_df = work_df[sku_values.isin(contract_skus)].copy()
+            if not filtered_df.empty:
+                work_df = filtered_df
+                used_contract_skus = True
+            else:
+                # Fallback: contract SKUs found but none match MHL data
+                # Use brand-only filtering to avoid empty MHL section
+                print(f"Warning: contract_skus has {len(contract_skus)} SKUs for {category_name} but none match MHL data. Falling back to brand filtering.")
+                # work_df already filtered by brand above
+
+        if not work_df.empty:
+            # Convert numeric columns, keeping track of which were originally NULL
+            for column in ['PENETRATION', 'PRICE_CP', 'SUPPLY', 'PENETRATION_TARGET']:
+                work_df[column] = pd.to_numeric(work_df[column], errors='coerce')
+
+            # Calculate sum of purchased goods
+            work_df['Сума закупленого'] = work_df['SUPPLY'] * work_df['PRICE_CP']
+
+            # Eligible: PENETRATION >= PENETRATION_TARGET
+            # If PENETRATION is NULL -> treat as 0 (not eligible unless target is also 0/NULL)
+            # If PENETRATION_TARGET is NULL -> treat as 0 (eligible if penetration >= 0)
+            penetration = work_df['PENETRATION'].fillna(0)
+            target = work_df['PENETRATION_TARGET'].fillna(0)
+            work_df['eligible'] = penetration >= target
+
+            work_df = work_df[work_df['eligible']].copy()
+
+            if not work_df.empty:
+                # Group by product for display
+                group_cols = ['DRUG_ID', 'SKU_UA', 'BRAND']
+                agg_dict = {
+                    'PENETRATION': 'last',
+                    'PRICE_CP': 'last',
+                    'SUPPLY': 'sum',
+                    'PENETRATION_TARGET': 'last',
+                    'Сума закупленого': 'sum',
+                }
+                if all(c in work_df.columns for c in group_cols):
+                    work_df = work_df.groupby(group_cols, dropna=False).agg(agg_dict).reset_index()
+
+                for _, row in work_df.iterrows():
+                    mhl_data_rows.append({
+                        'Назва товару': row.get('SKU_UA', ''),
+                        'Бренд': row.get('BRAND', ''),
+                        'PENETRATION': row.get('PENETRATION', 0),
+                        'PRICE_CP': row.get('PRICE_CP', 0),
+                        'SUPPLY': row.get('SUPPLY', 0),
+                        'Сума закупленого': row.get('Сума закупленого', 0),
+                    })
 
     # Write MHL data rows
     mhl_first_data_row = mhl_header_row + 1
@@ -1339,7 +1163,7 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
     # Reward row
     mhl_reward_row = mhl_total_row + 1
     # Use template from config (with placeholders for contract_no, contract_date)
-    reward_text = _config.MHL_REWARD_TEXT_TEMPLATE.format(
+    reward_text = MHL_REWARD_TEXT_TEMPLATE.format(
         contract_no=contract_no,
         contract_date=contract_date
     )
@@ -1354,7 +1178,7 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
 
     # Reward amount - calculate from DISPLAYED MHL total * percentage from GUI
     # This matches the "ВСЬОГО закупленого товару" row which uses contract_skus filtering
-    reward_amount = round(mhl_displayed_total * _config.MHL_REWARD_MULTIPLIER, 2)
+    reward_amount = round(mhl_displayed_total * MHL_REWARD_MULTIPLIER, 2)
     reward_cell = ws.cell(mhl_reward_row, 6, reward_amount)
     reward_cell.font = header_font
     reward_cell.alignment = right
@@ -1414,7 +1238,22 @@ def fill_zvit_worksheet(ws, pivot_df, template_brands, period_str, period_end_uk
     sig_start_row = mhl_total_vat_row + 2
 
     # Extract director from requisites for selected pharmacy
-    director_name = extract_requisites(df_req, selected_pharmacy)['director']
+    director_name = ''
+    if df_req is not None and not df_req.empty and selected_pharmacy:
+        clean_selected = str(selected_pharmacy).strip()
+        target_col = None
+        for col_candidate in ['chain_name', 'Клиент из базы данных', 'Мережа', 'Назва']:
+            if col_candidate in df_req.columns:
+                target_col = col_candidate
+                break
+        if clean_selected and clean_selected != 'Усі аптеки' and target_col:
+            filtered_req = df_req[
+                df_req[target_col].astype(str).str.strip().str.lower()
+                == clean_selected.lower()
+            ]
+            if not filtered_req.empty:
+                matched_row = filtered_req.iloc[0]
+                director_name = str(matched_row.get('Директор', matched_row.get('директор', ''))).strip()
 
     act_type = "ЛІК" if is_lic else "ДД"
 
@@ -1507,43 +1346,20 @@ def save_tma_auth(data):
         return False
 
 
-def find_tma_auth_key(chain_name):
-    """Return the existing key in tma_auth.json for a chain (exact or normalized match), or None."""
-    auth_data = load_tma_auth()
-    if chain_name in auth_data:
-        return chain_name
-    target = normalize_chain_name(chain_name)
-    for key in auth_data:
-        if normalize_chain_name(key) == target:
-            return key
-    return None
-
-
 def get_tma_auth_amount(chain_name, is_lic=True):
-    """Get authorization amount for a chain and category (ЛІК/ДД).
-
-    Chain names are matched exactly first, then case/space/quote-insensitively.
-    """
+    """Get authorization amount for a chain and category (ЛІК/ДД)."""
     auth_data = load_tma_auth()
     cat = 'ЛІК' if is_lic else 'ДД'
-    key = find_tma_auth_key(chain_name)
-    entry = auth_data.get(key, {}) if key is not None else {}
-    try:
-        return float(entry.get(cat, 0.0) or 0.0)
-    except (TypeError, ValueError, AttributeError):
-        return 0.0
+    return auth_data.get(chain_name, {}).get(cat, 0.0)
 
 
 def set_tma_auth_amount(chain_name, is_lic, amount):
     """Set authorization amount for a chain and category."""
     auth_data = load_tma_auth()
     cat = 'ЛІК' if is_lic else 'ДД'
-    # Reuse the existing key if the chain is already stored under a slightly different spelling
-    key = find_tma_auth_key(chain_name)
-    if key is None:
-        key = str(chain_name).strip()
-        auth_data[key] = {}
-    auth_data[key][cat] = float(amount)
+    if chain_name not in auth_data:
+        auth_data[chain_name] = {}
+    auth_data[chain_name][cat] = float(amount)
     return save_tma_auth(auth_data)
 
 
@@ -1705,36 +1521,12 @@ def fill_tma_worksheet(ws, template_brands, period_start, period_end, executor_n
     mapping_df = full_mhl_df if full_mhl_df is not None else mhl_df
     sku_data = get_all_sku_for_category(template_brands, mapping_df)
 
-    # Rows without a concrete SKU name (brand-level fallback without MHL data) cannot be priced
-    sku_data = [s for s in sku_data if str(s.get('sku', '')).strip()]
-
-    # --- PRICE_CP from MHL data for each SKU ---
-    # mhl_price_map: latest PRICE_CP per SKU from the selected chain's data
-    # full_price_map: latest PRICE_CP per SKU from full MHL data (fallback)
-    # NOTE: the service price (LA_Price) is NEVER used as product price.
+    # --- Try to get PRICE_CP from MHL data for each SKU ---
+    # Build a map of SKU -> PRICE_CP from MHL data (filtered by pharmacy)
     mhl_price_map = {}
-    full_price_map = {}
+    mhl_supply_map = {}  # placeholder for future "sold by executor"
     # Build DRUG_ID -> SKU_UA mapping from FULL MHL data for offtake lookup
     drug_id_to_sku = {}
-
-    def _latest_price_map(source_df):
-        """SKU (casefolded) -> latest non-null PRICE_CP (sorted by DATE)."""
-        result = {}
-        if source_df is None or source_df.empty or 'PRICE_CP' not in source_df.columns:
-            return result
-        src_sku_col = 'SKU_UA' if 'SKU_UA' in source_df.columns else 'Назва товару'
-        if src_sku_col not in source_df.columns:
-            return result
-        tmp = source_df[[c for c in (src_sku_col, 'PRICE_CP', 'DATE') if c in source_df.columns]].copy()
-        tmp['PRICE_CP'] = pd.to_numeric(tmp['PRICE_CP'], errors='coerce')
-        tmp = tmp[tmp['PRICE_CP'].notna()]
-        if 'DATE' in tmp.columns:
-            tmp = tmp.sort_values('DATE', kind='stable')
-        for sku_value, price_value in zip(tmp[src_sku_col], tmp['PRICE_CP']):
-            key = str(sku_value).strip().casefold()
-            if key and key != 'nan':
-                result[key] = float(price_value)
-        return result
 
     # Use full_mhl_df for DRUG_ID -> SKU mapping (to include all products across all pharmacies)
     # Fall back to mhl_df if full_mhl_df not provided
@@ -1762,9 +1554,29 @@ def fill_tma_worksheet(ws, template_brands, period_start, period_end, executor_n
                 if sku_name and pd.notna(drug_id):
                     drug_id_to_sku[int(drug_id)] = sku_name.casefold()
 
-    # Latest PRICE_CP per SKU: selected chain first, full MHL data as fallback
-    mhl_price_map = _latest_price_map(mhl_df)
-    full_price_map = _latest_price_map(mapping_df)
+    # Use mhl_df (filtered by pharmacy) for PRICE_CP and SUPPLY
+    if mhl_df is not None and not mhl_df.empty:
+        sku_col = 'SKU_UA' if 'SKU_UA' in mhl_df.columns else 'Назва товару'
+        work_df = mhl_df.copy()
+        allowed_brands = get_mhl_lik_brands() if is_lic else get_mhl_dd_brands()
+        brand_col = 'BRAND' if 'BRAND' in work_df.columns else 'brand'
+        brand_values = work_df[brand_col].fillna('').astype(str).str.strip()
+        allowed_brands_lower = {b.lower() for b in allowed_brands}
+        work_df = work_df[brand_values.str.lower().isin(allowed_brands_lower)].copy()
+
+        if not work_df.empty:
+            for column in ['PRICE_CP', 'SUPPLY']:
+                if column in work_df.columns:
+                    work_df[column] = pd.to_numeric(work_df[column], errors='coerce')
+
+            # Get latest PRICE_CP per SKU from pharmacy-specific data
+            for _, mhl_row in work_df.iterrows():
+                sku_name = str(mhl_row.get(sku_col, '')).strip()
+                if sku_name:
+                    if pd.notna(mhl_row.get('PRICE_CP')):
+                        mhl_price_map[sku_name.casefold()] = mhl_row['PRICE_CP']
+                    if pd.notna(mhl_row.get('SUPPLY')):
+                        mhl_supply_map[sku_name.casefold()] = mhl_row['SUPPLY']
 
     # --- Build offtake map: SKU_UA (normalized) -> total OFFTAKE ---
     offtake_map = {}
@@ -1772,10 +1584,9 @@ def fill_tma_worksheet(ws, template_brands, period_start, period_end, executor_n
     if offtake_df is not None and not offtake_df.empty:
         # Offtake data has columns: DATE, CHAIN_ID, CHAIN_NAME, DRUG_ID, OFFTAKE
         # We need to map DRUG_ID to SKU_UA using drug_id_to_sku
-        # NOTE: loop variable must NOT be named `row` — `row` is the worksheet row counter
-        for _, offtake_row in offtake_df.iterrows():
-            drug_id = offtake_row.get('DRUG_ID')
-            offtake = offtake_row.get('OFFTAKE')
+        for _, row in offtake_df.iterrows():
+            drug_id = row.get('DRUG_ID')
+            offtake = row.get('OFFTAKE')
             if pd.notna(drug_id) and pd.notna(offtake):
                 drug_id_int = int(drug_id)
                 if drug_id_int in drug_id_to_sku:
@@ -1796,29 +1607,34 @@ def fill_tma_worksheet(ws, template_brands, period_start, period_end, executor_n
         )
 
     # --- Data rows ---
-    import logging
-    logger = logging.getLogger(__name__)
+    data_start_row = row
     service_values = []  # Store calculated service values for total
 
     for idx, sku_info in enumerate(sku_data, 1):
-        sku_name = str(sku_info['sku']).strip()
-        sku_normalized = sku_name.casefold()
+        sku_name = sku_info['sku']
+        brand = sku_info['brand']
+        base_price = sku_info['price']  # From SERVICE_PRICES (fixed price per brand)
 
-        # PRICE_CP (product price) from MHL data: selected chain -> full data -> 0
-        price_cp = mhl_price_map.get(sku_normalized)
-        if price_cp is None:
-            price_cp = full_price_map.get(sku_normalized)
-        if price_cp is None:
-            price_cp = 0.0
-            logger.warning(f"TMA: SKU '{sku_name}' has no PRICE_CP in MHL data — price set to 0")
+        # Get PRICE_CP from MHL data (actual purchase price), fallback to base_price
+        price_cp = mhl_price_map.get(sku_name.casefold(), base_price)
 
         # Discount - use action percentage from TMA action percent file (TMA.xlsx)
         discount_pct = get_tma_action_percent(sku_name, period_start, period_end, selected_pharmacy)
 
-        # Quantity SOLD by executor — offtake only (purchases/SUPPLY are NOT sales)
+        # Quantity sold by executor - use offtake data if available
+        sku_normalized = sku_name.casefold()
         qty_sold = offtake_map.get(sku_normalized, 0.0)
-        if qty_sold == 0.0 and discount_pct > 0:
-            logger.warning(f"TMA: SKU '{sku_name}' has discount {discount_pct}% but 0 offtake")
+        qty_source = 'offtake'
+        # Fallback to MHL supply if no offtake data (placeholder)
+        if qty_sold == 0.0:
+            qty_sold = mhl_supply_map.get(sku_normalized, 0.0)
+            qty_source = 'mhl_supply'
+
+        # Warn if SKU has zero quantity (no offtake, no MHL supply)
+        if qty_sold == 0.0:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(f"TMA: SKU '{sku_name}' has 0 qty (no offtake, no MHL supply)")
 
         # Period for column 6
         period_display = f'{end_last_day.month:02d}.{end_last_day.year}'
@@ -2000,9 +1816,25 @@ def fill_tma_worksheet(ws, template_brands, period_start, period_end, executor_n
     sig_start_row = photo_grid_start + 6  # After 2 rows of photos (3 rows each)
 
     # Extract director and BAM from requisites for selected pharmacy
-    sel_req = extract_requisites(df_req, selected_pharmacy)
-    director_name = sel_req['director']
-    bam_name = sel_req['bam']  # BAM (Business Area Manager) from requisites
+    director_name = ''
+    bam_name = ''
+    if df_req is not None and not df_req.empty and selected_pharmacy:
+        clean_selected = str(selected_pharmacy).strip()
+        target_col = None
+        for col_candidate in ['chain_name', 'Клиент из базы данных', 'Мережа', 'Назва']:
+            if col_candidate in df_req.columns:
+                target_col = col_candidate
+                break
+        if clean_selected and clean_selected != 'Усі аптеки' and target_col:
+            filtered_req = df_req[
+                df_req[target_col].astype(str).str.strip().str.lower()
+                == clean_selected.lower()
+            ]
+            if not filtered_req.empty:
+                matched_row = filtered_req.iloc[0]
+                director_name = str(matched_row.get('Директор', matched_row.get('директор', ''))).strip()
+                # Try to get BAM (Business Area Manager) from requisites
+                bam_name = str(matched_row.get('BAM', matched_row.get('БАМ', matched_row.get('bam', '')))).strip()
 
     act_type = "ЛІК" if is_lic else "ДД"
 
@@ -2116,8 +1948,8 @@ def generate_excel_report(
 
     # Calculate reward amounts (what goes into ACT sheets)
     # Reward = service2_total * MHL_REWARD_MULTIPLIER (e.g., 10%)
-    service2_lik = round(service2_lik_raw * _config.MHL_REWARD_MULTIPLIER, 2)
-    service2_dd = round(service2_dd_raw * _config.MHL_REWARD_MULTIPLIER, 2)
+    service2_lik = round(service2_lik_raw * MHL_REWARD_MULTIPLIER, 2)
+    service2_dd = round(service2_dd_raw * MHL_REWARD_MULTIPLIER, 2)
 
     # Period formatting
     period_start = period_start or 'No date'
@@ -2146,12 +1978,53 @@ def generate_excel_report(
         period_str = period_start
         period_end_ukrainian = period_end
 
-    # Requisites for the SELECTED chain only (separately for ЛІК and ДД).
-    # If the chain is not found, placeholders are used — never another chain's data.
-    req_lik = extract_requisites(df_req_lik, selected_pharmacy)
-    req_dd = extract_requisites(df_req_dd, selected_pharmacy)
-    executor_lik, contract_no_lik, contract_date_lik = req_lik['executor'], req_lik['contract_no'], req_lik['contract_date']
-    executor_dd, contract_no_dd, contract_date_dd = req_dd['executor'], req_dd['contract_no'], req_dd['contract_date']
+    # Helper to extract contract details from requisites
+    def _extract_contract_details(df_req, pharmacy_name):
+        """Extract executor_name, contract_no, contract_date from requisites for a pharmacy.
+
+        ALWAYS uses executor from requisites file (column 'Виконавець' or 'Юридическое лицо'),
+        regardless of selected pharmacy.
+        """
+        clean_selected = str(pharmacy_name).strip()
+        executor = DEFAULT_EXECUTOR_NAME
+        contract_no = DEFAULT_CONTRACT_NO
+        contract_date = DEFAULT_CONTRACT_DATE
+
+        # Якщо є файл реквізитів, беремо Виконавець відтуди
+        if df_req is not None and not df_req.empty:
+            target_col = None
+            for col_candidate in ['chain_name', 'Клиент из базы данных', 'Мережа', 'Назва']:
+                if col_candidate in df_req.columns:
+                    target_col = col_candidate
+                    break
+
+            matched_row = None
+            if clean_selected and clean_selected != 'Усі аптеки' and target_col:
+                filtered_req = df_req[
+                    df_req[target_col].astype(str).str.strip().str.lower()
+                    == clean_selected.lower()
+                ]
+                if not filtered_req.empty:
+                    matched_row = filtered_req.iloc[0]
+
+            if matched_row is None:
+                matched_row = df_req.iloc[0]
+
+            # Завжди беремо Виконавець з реквізитів (колонка 'Виконавець' або 'Юридическое лицо')
+            executor_val = matched_row.get('Виконавець')
+            if not executor_val or str(executor_val).strip() == '' or str(executor_val).strip().lower() == 'nan':
+                executor_val = matched_row.get('Юридическое лицо')
+            if executor_val and str(executor_val).strip() != '' and str(executor_val).strip().lower() != 'nan':
+                executor = str(executor_val)
+
+            contract_no = str(matched_row.get('№ договора', DEFAULT_CONTRACT_NO))
+            contract_date = str(matched_row.get('Дата договора', DEFAULT_CONTRACT_DATE))
+
+        return executor, contract_no, contract_date
+
+    # Extract contract details separately for ЛИК and ДД
+    executor_lik, contract_no_lik, contract_date_lik = _extract_contract_details(df_req_lik, selected_pharmacy)
+    executor_dd, contract_no_dd, contract_date_dd = _extract_contract_details(df_req_dd, selected_pharmacy)
 
     import openpyxl
     wb = openpyxl.Workbook()
@@ -2170,8 +2043,10 @@ def generate_excel_report(
         period_end=period_end,
         selected_pharmacy=selected_pharmacy,
         act_number='1',
-        is_lic=True,
-        requisites=req_lik,
+        contract_no=contract_no_lik,
+        contract_date=contract_date_lik,
+        executor_name=executor_lik,
+        is_lic=True
     )
 
     # ============================================================
@@ -2187,8 +2062,10 @@ def generate_excel_report(
         period_end=period_end,
         selected_pharmacy=selected_pharmacy,
         act_number='2',
-        is_lic=False,
-        requisites=req_dd,
+        contract_no=contract_no_dd,
+        contract_date=contract_date_dd,
+        executor_name=executor_dd,
+        is_lic=False
     )
 
     # ============================================================
@@ -2263,8 +2140,10 @@ def generate_excel_report(
         period_end=period_end,
         selected_pharmacy=selected_pharmacy,
         act_number='3',
-        is_lic=True,
-        requisites=req_lik,
+        contract_no=contract_no_lik,
+        contract_date=contract_date_lik,
+        executor_name=executor_lik,
+        is_lic=True
     )
 
     # ============================================================
@@ -2279,8 +2158,10 @@ def generate_excel_report(
         period_end=period_end,
         selected_pharmacy=selected_pharmacy,
         act_number='4',
-        is_lic=False,
-        requisites=req_dd,
+        contract_no=contract_no_dd,
+        contract_date=contract_date_dd,
+        executor_name=executor_dd,
+        is_lic=False
     )
 
     # Remove default sheet
@@ -2742,37 +2623,3 @@ def has_contract_skus():
     """Check if contract_skus table has any data."""
     contract_skus = _load_contract_skus_from_db()
     return bool(contract_skus['ЛІК'] or contract_skus['ДД'])
-
-
-# ============================================================
-# APPLY PERSISTED USER SETTINGS ON IMPORT
-# ============================================================
-
-def _apply_user_settings():
-    """Apply values saved from GUI (user_settings.json) over config defaults."""
-    global LA_PRICE_FILE, TMA_ACTION_PERCENT_FILE, MHL_ACTION_PERCENT_FILE
-    settings = load_user_settings()
-    if not settings:
-        return
-
-    if 'mhl_reward_multiplier' in settings:
-        try:
-            _config.MHL_REWARD_MULTIPLIER = parse_reward_multiplier(settings['mhl_reward_multiplier'])
-        except (TypeError, ValueError) as e:
-            print(f"Warning: invalid saved mhl_reward_multiplier ignored: {e}")
-    template = settings.get('mhl_reward_text_template')
-    if template is not None:
-        if validate_reward_text_template(template) is None:
-            _config.MHL_REWARD_TEXT_TEMPLATE = str(template)
-        else:
-            print("Warning: invalid saved mhl_reward_text_template ignored")
-
-    if settings.get('la_price_file'):
-        LA_PRICE_FILE = Path(settings['la_price_file'])
-    if settings.get('tma_action_percent_file'):
-        TMA_ACTION_PERCENT_FILE = Path(settings['tma_action_percent_file'])
-    if settings.get('mhl_action_percent_file'):
-        MHL_ACTION_PERCENT_FILE = Path(settings['mhl_action_percent_file'])
-
-
-_apply_user_settings()
